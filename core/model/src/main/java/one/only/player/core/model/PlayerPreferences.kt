@@ -16,6 +16,7 @@ data class PlayerPreferences(
     val playerVideoZoom: VideoContentScale = VideoContentScale.BEST_FIT,
     val playerVideoHorizontalPosition: VideoHorizontalPosition = VideoHorizontalPosition.CENTER,
     val ambienceModeStyle: AmbienceModeStyle = AmbienceModeStyle.INSTANT_VIVID,
+    val ambienceModeBrightness: Float = DEFAULT_AMBIENCE_MODE_BRIGHTNESS,
     val defaultPlaybackSpeed: Float = 1.0f,
     val shouldApplyVideoFilters: Boolean = false,
     val videoBrightness: Float = DEFAULT_VIDEO_BRIGHTNESS,
@@ -102,6 +103,9 @@ data class PlayerPreferences(
         const val DEFAULT_VOLUME_GESTURE_SENSITIVITY = 0.50f
         const val DEFAULT_BRIGHTNESS_GESTURE_SENSITIVITY = 0.50f
         const val DEFAULT_LONG_PRESS_CONTROLS_SPEED = 2.0f
+        const val DEFAULT_AMBIENCE_MODE_BRIGHTNESS = 1.0f
+        const val MIN_AMBIENCE_MODE_BRIGHTNESS = 0.15f
+        const val MAX_AMBIENCE_MODE_BRIGHTNESS = 1.50f
         const val DEFAULT_VIDEO_BRIGHTNESS = 0f
         const val MIN_VIDEO_BRIGHTNESS = -1f
         const val MAX_VIDEO_BRIGHTNESS = 1f

@@ -10,6 +10,11 @@ import android.os.Build
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import one.only.player.core.model.AmbienceModeStyle
+import one.only.player.core.model.PlayerPreferences
+
+private const val SOFT_AMBIENCE_MAX_SIZE = 48
+private const val SOFT_AMBIENCE_BLUR_RADIUS = 2
+private const val SOFT_AMBIENCE_BLUR_PASSES = 2
 
 internal data class AmbienceStyleTuning(
     val captureIntervalMs: Long,
@@ -23,6 +28,7 @@ internal data class AmbienceStyleTuning(
     val outerFade: Float,
     val edgeDepthScale: Float,
     val spreadScale: Float,
+    val postBlurDp: Float,
     val fallbackBlurDp: Float,
     val fallbackDimAlpha: Float,
 )
@@ -33,58 +39,156 @@ internal fun AmbienceModeStyle.tuning(): AmbienceStyleTuning = when (this) {
         pausedCaptureIntervalMs = 500L,
         nearBlackConfirmCount = 1,
         useSmoothCrossfade = false,
-        saturation = 1.98f,
-        glowBoost = 1.56f,
-        blackFloor = 0.028f,
-        edgeGlowBoost = 0.68f,
-        outerFade = 0.58f,
-        edgeDepthScale = 0.095f,
-        spreadScale = 0.16f,
+        saturation = 1.62f,
+        glowBoost = 0.88f,
+        blackFloor = 0.032f,
+        edgeGlowBoost = 0.12f,
+        outerFade = 0.50f,
+        edgeDepthScale = 0.085f,
+        spreadScale = 0.085f,
+        postBlurDp = 28f,
         fallbackBlurDp = 52f,
-        fallbackDimAlpha = 0.14f,
+        fallbackDimAlpha = 0.35f,
     )
     AmbienceModeStyle.INSTANT_BALANCED -> AmbienceStyleTuning(
         captureIntervalMs = 33L, // ~30 fps zero-delay instant reaction
         pausedCaptureIntervalMs = 600L,
         nearBlackConfirmCount = 1,
         useSmoothCrossfade = false,
-        saturation = 1.44f,
-        glowBoost = 1.18f,
-        blackFloor = 0.042f,
-        edgeGlowBoost = 0.36f,
-        outerFade = 0.42f,
-        edgeDepthScale = 0.085f,
-        spreadScale = 0.14f,
+        saturation = 1.35f,
+        glowBoost = 0.72f,
+        blackFloor = 0.045f,
+        edgeGlowBoost = 0.10f,
+        outerFade = 0.40f,
+        edgeDepthScale = 0.078f,
+        spreadScale = 0.095f,
+        postBlurDp = 34f,
         fallbackBlurDp = 58f,
-        fallbackDimAlpha = 0.24f,
+        fallbackDimAlpha = 0.45f,
     )
     AmbienceModeStyle.SMOOTH_CINEMA -> AmbienceStyleTuning(
         captureIntervalMs = 110L,
         pausedCaptureIntervalMs = 800L,
         nearBlackConfirmCount = 3,
         useSmoothCrossfade = true,
-        saturation = 1.26f,
-        glowBoost = 0.98f,
-        blackFloor = 0.052f,
-        edgeGlowBoost = 0.24f,
+        saturation = 1.22f,
+        glowBoost = 0.62f,
+        blackFloor = 0.055f,
+        edgeGlowBoost = 0.08f,
         outerFade = 0.32f,
-        edgeDepthScale = 0.080f,
-        spreadScale = 0.18f,
+        edgeDepthScale = 0.072f,
+        spreadScale = 0.105f,
+        postBlurDp = 40f,
         fallbackBlurDp = 64f,
-        fallbackDimAlpha = 0.32f,
+        fallbackDimAlpha = 0.55f,
     )
 }
 
 /**
- * Builds a Paint backed by a TRUE edge-outward Ambilight AGSL RuntimeShader (Android 13+ / API 33+):
- *   - Samples STRICTLY along the nearest video border (left/right/top/bottom edge strips) and
- *     projects those exact colors outward into the black bars — zero middle-of-frame color bleed!
+ * Downscales and runs a fast 2-pass separable box blur on the captured video frame before
+ * edge-outward projection. This melts sharp lamps / LED tube lights into smooth Gaussian clouds
+ * so the projected ambient glow has ZERO duplicate ribbons, branches, or ghost lines.
+ */
+internal fun createSoftAmbienceBitmap(source: Bitmap): Bitmap? {
+    if (source.isRecycled || source.width <= 1 || source.height <= 1) return null
+    return runCatching {
+        val maxDim = maxOf(source.width, source.height).toFloat()
+        val scale = (SOFT_AMBIENCE_MAX_SIZE.toFloat() / maxDim).coerceAtMost(1f)
+        val width = (source.width * scale).toInt().coerceAtLeast(2)
+        val height = (source.height * scale).toInt().coerceAtLeast(2)
+        val scaled = Bitmap.createScaledBitmap(source, width, height, true)
+        val pixels = IntArray(width * height)
+        val temp = IntArray(width * height)
+        scaled.getPixels(pixels, 0, width, 0, 0, width, height)
+        repeat(SOFT_AMBIENCE_BLUR_PASSES) {
+            boxBlurHorizontal(pixels, temp, width, height, SOFT_AMBIENCE_BLUR_RADIUS)
+            boxBlurVertical(temp, pixels, width, height, SOFT_AMBIENCE_BLUR_RADIUS)
+        }
+        val blurred = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        blurred.setPixels(pixels, 0, width, 0, 0, width, height)
+        if (scaled !== source && !scaled.isRecycled) {
+            scaled.recycle()
+        }
+        blurred
+    }.getOrNull()
+}
+
+private fun boxBlurHorizontal(
+    src: IntArray,
+    dst: IntArray,
+    width: Int,
+    height: Int,
+    radius: Int,
+) {
+    val kernelSize = radius * 2 + 1
+    val lastX = width - 1
+    for (y in 0 until height) {
+        val rowOffset = y * width
+        var sumR = 0
+        var sumG = 0
+        var sumB = 0
+        for (dx in -radius..radius) {
+            val c = src[rowOffset + dx.coerceIn(0, lastX)]
+            sumR += (c ushr 16) and 0xFF
+            sumG += (c ushr 8) and 0xFF
+            sumB += c and 0xFF
+        }
+        for (x in 0 until width) {
+            dst[rowOffset + x] = (0xFF shl 24) or
+                ((sumR / kernelSize) shl 16) or
+                ((sumG / kernelSize) shl 8) or
+                (sumB / kernelSize)
+            val removeC = src[rowOffset + (x - radius).coerceIn(0, lastX)]
+            val addC = src[rowOffset + (x + radius + 1).coerceIn(0, lastX)]
+            sumR += ((addC ushr 16) and 0xFF) - ((removeC ushr 16) and 0xFF)
+            sumG += ((addC ushr 8) and 0xFF) - ((removeC ushr 8) and 0xFF)
+            sumB += (addC and 0xFF) - (removeC and 0xFF)
+        }
+    }
+}
+
+private fun boxBlurVertical(
+    src: IntArray,
+    dst: IntArray,
+    width: Int,
+    height: Int,
+    radius: Int,
+) {
+    val kernelSize = radius * 2 + 1
+    val lastY = height - 1
+    for (x in 0 until width) {
+        var sumR = 0
+        var sumG = 0
+        var sumB = 0
+        for (dy in -radius..radius) {
+            val c = src[dy.coerceIn(0, lastY) * width + x]
+            sumR += (c ushr 16) and 0xFF
+            sumG += (c ushr 8) and 0xFF
+            sumB += c and 0xFF
+        }
+        for (y in 0 until height) {
+            dst[y * width + x] = (0xFF shl 24) or
+                ((sumR / kernelSize) shl 16) or
+                ((sumG / kernelSize) shl 8) or
+                (sumB / kernelSize)
+            val removeC = src[(y - radius).coerceIn(0, lastY) * width + x]
+            val addC = src[(y + radius + 1).coerceIn(0, lastY) * width + x]
+            sumR += ((addC ushr 16) and 0xFF) - ((removeC ushr 16) and 0xFF)
+            sumG += ((addC ushr 8) and 0xFF) - ((removeC ushr 8) and 0xFF)
+            sumB += (addC and 0xFF) - (removeC and 0xFF)
+        }
+    }
+}
+
+/**
+ * Builds a Paint backed by a smooth edge-outward Ambilight AGSL RuntimeShader (Android 13+ / API 33+):
+ *   - Samples a pre-blurred soft frame along the nearest video border using an axis-aligned
+ *     Gaussian kernel (no rotating tangent vector, so zero branching arcs and zero corner creases).
  *   - Tracks real shifted video bounds (Left / Center / Right position, pinch zoom, 90°/270° rotation,
  *     and horizontal mirror state).
- *   - Adaptive full-spectrum saturation boost + HDR10/HDR10+/HLG/Dolby Vision tone-mapped lift so
- *     HDR videos glow just as richly and brightly as SDR without looking dim or washed out.
- *   - Pure OLED black-floor toe curve + HDR-like soft highlight roll-off + triangular micro-dither
- *     to eliminate gradient banding on 12-bit AMOLED panels.
+ *   - Matches video brightness naturally at 100% (luminance-preserving saturation boost and NO
+ *     shadow-lifting gamma curve on dark or HDR/Dolby Vision scenes).
+ *   - User-controllable brightness multiplier scales the ambient glow live from 15% to 150%.
  */
 internal fun createEdgeOutwardAmbiencePaint(
     bitmap: Bitmap,
@@ -94,11 +198,16 @@ internal fun createEdgeOutwardAmbiencePaint(
     videoRect: AndroidRect?,
     isHdrContent: Boolean,
     isMirrored: Boolean,
+    brightness: Float,
 ): Paint? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
     if (bitmap.isRecycled || bitmap.width <= 1 || bitmap.height <= 1) return null
     if (canvasWidthPx <= 1f || canvasHeightPx <= 1f) return null
     val tuning = style.tuning()
+    val safeBrightness = brightness.coerceIn(
+        PlayerPreferences.MIN_AMBIENCE_MODE_BRIGHTNESS,
+        PlayerPreferences.MAX_AMBIENCE_MODE_BRIGHTNESS,
+    )
     return runCatching {
         val centerXNorm = videoRect
             ?.let { it.exactCenterX() / canvasWidthPx }
@@ -138,6 +247,7 @@ internal fun createEdgeOutwardAmbiencePaint(
             setFloatUniform("outerFade", tuning.outerFade)
             setFloatUniform("edgeDepthScale", tuning.edgeDepthScale)
             setFloatUniform("spreadScale", tuning.spreadScale)
+            setFloatUniform("brightness", safeBrightness)
             setFloatUniform("isHdrContent", if (isHdrContent) 1f else 0f)
             setFloatUniform("isMirrored", if (isMirrored) 1f else 0f)
         }
@@ -154,7 +264,7 @@ internal fun createAmbienceFallbackColorFilter(
     isHdrContent: Boolean,
 ): ColorFilter {
     val tuning = style.tuning()
-    val satBoost = if (isHdrContent) tuning.saturation * 1.18f else tuning.saturation
+    val satBoost = if (isHdrContent) tuning.saturation * 1.10f else tuning.saturation
     val matrix = ColorMatrix().apply {
         setToSaturation(satBoost)
     }
@@ -174,6 +284,7 @@ uniform float edgeGlowBoost;
 uniform float outerFade;
 uniform float edgeDepthScale;
 uniform float spreadScale;
+uniform float brightness;
 uniform float isHdrContent;
 uniform float isMirrored;
 
@@ -191,14 +302,16 @@ float3 boostSaturation(float3 color, float amount) {
     float maxC = max(max(color.r, color.g), color.b);
     float minC = min(min(color.r, color.g), color.b);
     float chroma = maxC - minC;
-    // Push muted colors strongly while protecting vivid hues from clipping
-    float adaptive = mix(amount, 1.0 + (amount - 1.0) * 0.58, smoothstep(0.45, 0.95, chroma));
-    return max(mix(float3(luma), color, adaptive), float3(0.0));
+    float adaptive = mix(amount, 1.0 + (amount - 1.0) * 0.55, smoothstep(0.45, 0.95, chroma));
+    float3 saturated = max(mix(float3(luma), color, adaptive), float3(0.0));
+    // Re-normalize luminance if clipping pushed it higher so dark scenes never glow brighter
+    float newLuma = dot(saturated, float3(0.2126, 0.7152, 0.0722));
+    return (newLuma > luma && newLuma > 0.0001) ? saturated * (luma / newLuma) : saturated;
 }
 
 float3 softHighlightRollOff(float3 color) {
-    // Film-like highlight knee keeps explosions/neon intense without blowing out flat white
-    return (color / (float3(1.0) + color * 0.28)) * 1.18;
+    // Pure 1:1 linear for darks and mids (never lifts shadows!); gently tames peaks above 0.75
+    return color / (float3(1.0) + max(color - float3(0.75), float3(0.0)) * 0.45);
 }
 
 half4 main(float2 fragCoord) {
@@ -211,70 +324,48 @@ half4 main(float2 fragCoord) {
     float2 videoSize = max(halfSize * 2.0, float2(0.02));
     float2 videoUv = (uv - videoMin) / videoSize;
 
-    // Clamp directly onto the exact nearest pixel along the video border (TRUE edge-outward projection!)
+    // Smoothly project every outside pixel onto the nearest point of the video border
     float2 borderUv = clamp(videoUv, float2(0.0), float2(1.0));
     float2 edgeVec = borderUv - videoUv;
     float rawDist = length(edgeVec);
     float2 inward = rawDist > 0.0001 ? edgeVec / rawDist : float2(0.0, 0.0);
-    float2 tangent = float2(-inward.y, inward.x);
 
-    // Normalized distance across the black bar for light spread & outer fade
+    // Normalized distance outward across the black bar for gentle spread & falloff
     float2 outside = max(abs(uv - videoCenterNorm) - halfSize, float2(0.0));
     float2 barSpan = max(float2(0.5) - halfSize, float2(0.02));
     float barDist = clamp(length(outside / barSpan), 0.0, 1.5);
 
-    // Light spreads smoothly wider along the LED edge strip as it travels outward into the bar
-    float tangentSpread = mix(0.028, spreadScale, smoothstep(0.0, 1.0, barDist));
+    // Slightly deeper border sample as distance increases keeps the glow smooth and cohesive
+    float inwardDepth = mix(0.025, edgeDepthScale, smoothstep(0.0, 1.0, barDist));
+    float2 sampleCenter = borderUv + inward * inwardDepth;
 
-    // 18-tap true edge-strip kernel: 3 shallow inward depths x 5 tangent offsets + 3 deep center taps.
-    // Strictly samples the video border (0.5% - 10% depth) — ZERO middle-of-frame bleed!
-    float3 accum = float3(0.0);
-    float totalW = 0.0;
+    // Smooth axis-aligned 9-tap Gaussian kernel over the pre-blurred texture.
+    // No rotating tangent vector -> ZERO branching arcs and ZERO diagonal corner creases.
+    float spread = mix(0.022, spreadScale, smoothstep(0.0, 1.0, barDist));
+    float3 color = float3(0.0);
+    color += sampleFrame(sampleCenter) * 0.20;
+    color += sampleFrame(sampleCenter + float2( spread,  0.0)) * 0.12;
+    color += sampleFrame(sampleCenter + float2(-spread,  0.0)) * 0.12;
+    color += sampleFrame(sampleCenter + float2( 0.0,  spread)) * 0.12;
+    color += sampleFrame(sampleCenter + float2( 0.0, -spread)) * 0.12;
+    color += sampleFrame(sampleCenter + float2( spread,  spread)) * 0.08;
+    color += sampleFrame(sampleCenter + float2(-spread,  spread)) * 0.08;
+    color += sampleFrame(sampleCenter + float2( spread, -spread)) * 0.08;
+    color += sampleFrame(sampleCenter + float2(-spread, -spread)) * 0.08;
 
-    for (int d = 0; d < 3; d++) {
-        float depthFrac = d == 0 ? 0.14 : (d == 1 ? 0.48 : 1.0);
-        float depth = max(0.006, depthFrac * edgeDepthScale);
-        float depthW = d == 0 ? 0.46 : (d == 1 ? 0.34 : 0.20);
-        float2 rowCenter = borderUv + inward * depth;
-        for (int t = -2; t <= 2; t++) {
-            float tf = float(t);
-            float tW = exp(-(tf * tf) * 0.45);
-            float w = depthW * tW;
-            accum += sampleFrame(rowCenter + tangent * (tf * tangentSpread)) * w;
-            totalW += w;
-        }
-    }
-    // Slight wide border reinforcement so rapid flashes feel full and seamless
-    float wideSpread = tangentSpread * 1.95;
-    accum += sampleFrame(borderUv + inward * (edgeDepthScale * 0.65) - tangent * wideSpread) * 0.10;
-    accum += sampleFrame(borderUv + inward * (edgeDepthScale * 0.65) + tangent * wideSpread) * 0.10;
-    accum += sampleFrame(borderUv + inward * (edgeDepthScale * 1.25)) * 0.12;
-    totalW += 0.32;
-
-    float3 color = accum / max(totalW, 0.0001);
-
-    // HDR10 / HDR10+ / HLG / Dolby Vision adaptive tone-mapped lift so HDR glows just as vividly as SDR
-    float effectiveSat = saturation;
-    float effectiveBlackFloor = blackFloor;
-    if (isHdrContent > 0.5) {
-        color = pow(max(color, float3(0.0)), float3(0.78));
-        color *= 1.16;
-        effectiveSat = saturation * 1.18;
-        effectiveBlackFloor = blackFloor * 0.85;
-    }
-
-    // Full-spectrum adaptive color vibrancy boost
+    // Keep HDR10 / HDR10+ / HLG / Dolby Vision colors rich without lifting dark shadow brightness
+    float effectiveSat = isHdrContent > 0.5 ? saturation * 1.10 : saturation;
     color = boostSaturation(color, effectiveSat);
 
     // Pure OLED black-floor toe curve: dark/night scenes melt cleanly into true 0,0,0 black
     float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
-    float oledMask = smoothstep(effectiveBlackFloor, effectiveBlackFloor + 0.14, luma);
+    float oledMask = smoothstep(blackFloor, blackFloor + 0.12, luma);
     color *= oledMask;
 
-    // Strong edge-hugging radiance shooting straight out from the video border + smooth outer falloff
-    float innerHalo = exp(-barDist * 1.35) * edgeGlowBoost;
-    float outerBloom = mix(1.0, outerFade, smoothstep(0.0, 1.15, barDist));
-    color = color * (glowBoost * outerBloom + innerHalo);
+    // Natural border-matched brightness fading gently outward, scaled by user Brightness slider
+    float innerHalo = exp(-barDist * 1.8) * edgeGlowBoost;
+    float outerBloom = mix(1.0, outerFade, smoothstep(0.0, 1.05, barDist));
+    color = color * (glowBoost * outerBloom + innerHalo) * brightness;
 
     color = clamp(softHighlightRollOff(color), 0.0, 1.0);
 

@@ -701,4 +701,6 @@
     <string name="ambience_style_instant_vivid">Instant Vivid</string>
     <string name="ambience_style_instant_balanced">Instant Balanced</string>
     <string name="ambience_style_smooth_cinema">Smooth Cinema</string>
+    <string name="ambience_brightness">Brightness</string>
+    <string name="ambience_brightness_reset">Reset brightness</string>
 </resources>

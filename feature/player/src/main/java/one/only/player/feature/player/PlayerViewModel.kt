@@ -264,6 +264,18 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    fun updateAmbienceModeBrightness(brightness: Float) {
+        val clamped = brightness.coerceIn(
+            PlayerPreferences.MIN_AMBIENCE_MODE_BRIGHTNESS,
+            PlayerPreferences.MAX_AMBIENCE_MODE_BRIGHTNESS,
+        )
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(ambienceModeBrightness = clamped)
+            }
+        }
+    }
+
     fun updateDecoderPriority(decoderPriority: DecoderPriority) {
         viewModelScope.launch {
             preferencesRepository.updatePlayerPreferences {

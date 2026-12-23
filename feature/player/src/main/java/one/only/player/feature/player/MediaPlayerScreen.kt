@@ -67,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -171,6 +172,7 @@ import one.only.player.feature.player.ui.MenuOverlayView
 import one.only.player.feature.player.service.effects.isHdrVideoFormat
 import one.only.player.feature.player.ui.createAmbienceFallbackColorFilter
 import one.only.player.feature.player.ui.createEdgeOutwardAmbiencePaint
+import one.only.player.feature.player.ui.createSoftAmbienceBitmap
 import one.only.player.feature.player.ui.tuning
 import one.only.player.feature.player.ui.MenuRootContent
 import one.only.player.feature.player.ui.MenuRoute
@@ -912,6 +914,7 @@ internal fun MediaPlayerScreen(
                     AmbienceBackground(
                         mediaKey = ambienceMediaKey,
                         style = playerPreferences.ambienceModeStyle,
+                        brightness = playerPreferences.ambienceModeBrightness,
                         isHdrContent = isCurrentVideoHdrOrDolbyVision,
                         isVideoMirrored = isVideoMirrored,
                         videoViewRect = pictureInPictureState.videoViewRect,
@@ -1197,6 +1200,7 @@ internal fun MediaPlayerScreen(
                     MenuRoute.AmbienceMode -> AmbienceModeSelectorContent(
                         isEnabled = isAmbienceModeEnabled,
                         selectedStyle = playerPreferences.ambienceModeStyle,
+                        brightness = playerPreferences.ambienceModeBrightness,
                         onSelectOff = {
                             setAmbienceModeEnabled(
                                 isEnabled = false,
@@ -1209,6 +1213,10 @@ internal fun MediaPlayerScreen(
                                 isEnabled = true,
                                 shouldShowControls = false,
                             )
+                        },
+                        onBrightnessChange = viewModel::updateAmbienceModeBrightness,
+                        onResetBrightness = {
+                            viewModel.updateAmbienceModeBrightness(PlayerPreferences.DEFAULT_AMBIENCE_MODE_BRIGHTNESS)
                         },
                         onDismiss = ::dismissOverlay,
                     )
@@ -1547,6 +1555,7 @@ fun InfoView(
 private fun AmbienceBackground(
     mediaKey: String?,
     style: AmbienceModeStyle,
+    brightness: Float,
     isHdrContent: Boolean,
     isVideoMirrored: Boolean,
     videoViewRect: AndroidRect?,
@@ -1740,68 +1749,39 @@ private fun AmbienceBackground(
                     animationSpec = androidx.compose.animation.core.tween(durationMillis = 320),
                     label = "ambience_edge_crossfade",
                 ) { currentFrameBitmap ->
-                    if (currentFrameBitmap != null && !currentFrameBitmap.isRecycled) {
-                        val edgePaint = remember(
-                            currentFrameBitmap,
-                            style,
-                            rootWidthPx,
-                            rootHeightPx,
-                            captureRect,
-                            isHdrContent,
-                            isVideoMirrored,
-                        ) {
-                            createEdgeOutwardAmbiencePaint(
-                                bitmap = currentFrameBitmap,
-                                style = style,
-                                canvasWidthPx = rootWidthPx,
-                                canvasHeightPx = rootHeightPx,
-                                videoRect = captureRect,
-                                isHdrContent = isHdrContent,
-                                isMirrored = isVideoMirrored,
-                            )
-                        }
-                        if (edgePaint != null) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                drawIntoCanvas { canvas ->
-                                    canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, edgePaint)
-                                }
-                            }
-                        }
-                    }
+                    EdgeOutwardAmbienceLayer(
+                        frameBitmap = currentFrameBitmap,
+                        style = style,
+                        brightness = brightness,
+                        postBlurDp = tuning.postBlurDp,
+                        rootWidthPx = rootWidthPx,
+                        rootHeightPx = rootHeightPx,
+                        captureRect = captureRect,
+                        isHdrContent = isHdrContent,
+                        isVideoMirrored = isVideoMirrored,
+                    )
                 }
             } else {
-                val currentFrameBitmap = frameBitmap
-                if (currentFrameBitmap != null && !currentFrameBitmap.isRecycled) {
-                    val edgePaint = remember(
-                        currentFrameBitmap,
-                        style,
-                        rootWidthPx,
-                        rootHeightPx,
-                        captureRect,
-                        isHdrContent,
-                        isVideoMirrored,
-                    ) {
-                        createEdgeOutwardAmbiencePaint(
-                            bitmap = currentFrameBitmap,
-                            style = style,
-                            canvasWidthPx = rootWidthPx,
-                            canvasHeightPx = rootHeightPx,
-                            videoRect = captureRect,
-                            isHdrContent = isHdrContent,
-                            isMirrored = isVideoMirrored,
-                        )
-                    }
-                    if (edgePaint != null) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawIntoCanvas { canvas ->
-                                canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, edgePaint)
-                            }
-                        }
-                    }
-                }
+                EdgeOutwardAmbienceLayer(
+                    frameBitmap = frameBitmap,
+                    style = style,
+                    brightness = brightness,
+                    postBlurDp = tuning.postBlurDp,
+                    rootWidthPx = rootWidthPx,
+                    rootHeightPx = rootHeightPx,
+                    captureRect = captureRect,
+                    isHdrContent = isHdrContent,
+                    isVideoMirrored = isVideoMirrored,
+                )
             }
         } else {
             val currentFrameBitmap = frameBitmap
+            val safeBrightness = brightness.coerceIn(
+                PlayerPreferences.MIN_AMBIENCE_MODE_BRIGHTNESS,
+                PlayerPreferences.MAX_AMBIENCE_MODE_BRIGHTNESS,
+            )
+            val fallbackDimAlpha = (1f - (1f - tuning.fallbackDimAlpha) * safeBrightness)
+                .coerceIn(0f, 0.92f)
             if (currentFrameBitmap != null && !currentFrameBitmap.isRecycled) {
                 Image(
                     bitmap = currentFrameBitmap.asImageBitmap(),
@@ -1810,14 +1790,68 @@ private fun AmbienceBackground(
                     colorFilter = fallbackColorFilter,
                     modifier = Modifier
                         .fillMaxSize()
-                        .blur(tuning.fallbackBlurDp.dp),
+                        .blur(tuning.fallbackBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
                 )
             }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = tuning.fallbackDimAlpha)),
+                    .background(Color.Black.copy(alpha = fallbackDimAlpha)),
             )
+        }
+    }
+}
+
+@Composable
+private fun EdgeOutwardAmbienceLayer(
+    frameBitmap: Bitmap?,
+    style: AmbienceModeStyle,
+    brightness: Float,
+    postBlurDp: Float,
+    rootWidthPx: Float,
+    rootHeightPx: Float,
+    captureRect: AndroidRect?,
+    isHdrContent: Boolean,
+    isVideoMirrored: Boolean,
+) {
+    if (frameBitmap == null || frameBitmap.isRecycled) return
+    val softBitmap = remember(frameBitmap) {
+        createSoftAmbienceBitmap(frameBitmap) ?: frameBitmap
+    }
+    if (softBitmap.isRecycled) return
+    val edgePaint = remember(
+        softBitmap,
+        style,
+        brightness,
+        rootWidthPx,
+        rootHeightPx,
+        captureRect,
+        isHdrContent,
+        isVideoMirrored,
+    ) {
+        createEdgeOutwardAmbiencePaint(
+            bitmap = softBitmap,
+            style = style,
+            canvasWidthPx = rootWidthPx,
+            canvasHeightPx = rootHeightPx,
+            videoRect = captureRect,
+            isHdrContent = isHdrContent,
+            isMirrored = isVideoMirrored,
+            brightness = brightness,
+        )
+    }
+    if (edgePaint != null) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(
+                    radius = postBlurDp.dp,
+                    edgeTreatment = BlurredEdgeTreatment.Rectangle,
+                ),
+        ) {
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, edgePaint)
+            }
         }
     }
 }
