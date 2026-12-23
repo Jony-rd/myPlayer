@@ -70,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -106,6 +107,7 @@ import one.only.player.core.common.Logger
 import one.only.player.core.data.repository.ExternalSubtitleFontSource
 import one.only.player.core.model.PictureInPictureMode
 import one.only.player.core.model.PlaybackMark
+import one.only.player.core.model.AmbienceModeStyle
 import one.only.player.core.model.PlayerControl
 import one.only.player.core.model.PlayerControlSlot
 import one.only.player.core.model.PlayerPreferences
@@ -161,7 +163,11 @@ import one.only.player.feature.player.ui.ChaptersContent
 import one.only.player.feature.player.ui.DecoderPrioritySelectorContent
 import one.only.player.feature.player.ui.DoubleTapIndicator
 import one.only.player.feature.player.ui.LoopModeSelectorContent
+import one.only.player.feature.player.ui.AmbienceModeSelectorContent
 import one.only.player.feature.player.ui.MenuOverlayView
+import one.only.player.feature.player.ui.createAmbienceFallbackColorFilter
+import one.only.player.feature.player.ui.createAmbienceRenderEffect
+import one.only.player.feature.player.ui.tuning
 import one.only.player.feature.player.ui.MenuRootContent
 import one.only.player.feature.player.ui.MenuRoute
 import one.only.player.feature.player.ui.OnlineSubtitleLanguageContent
@@ -191,7 +197,7 @@ import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 
 private const val TAG = "MediaPlayerScreen"
-private const val AMBIENCE_FRAME_CAPTURE_MAX_SIZE = 240
+private const val AMBIENCE_FRAME_CAPTURE_MAX_SIZE = 160
 private const val AMBIENCE_FRAME_CAPTURE_PLAYING_INTERVAL_MS = 300L
 private const val AMBIENCE_FRAME_CAPTURE_PAUSED_INTERVAL_MS = 1_000L
 private const val AMBIENCE_FRAME_CAPTURE_BUFFERING_RETRY_MS = 250L
@@ -900,6 +906,7 @@ internal fun MediaPlayerScreen(
                     val ambienceMediaKey = player.currentAmbienceMediaKey()
                     AmbienceBackground(
                         mediaKey = ambienceMediaKey,
+                        style = playerPreferences.ambienceModeStyle,
                         videoViewRect = pictureInPictureState.videoViewRect,
                         hasRenderedFirstFrame = mediaPresentationState.hasRenderedFirstFrame,
                         isPlaying = mediaPresentationState.isPlaying,
@@ -1180,14 +1187,19 @@ internal fun MediaPlayerScreen(
                         onDismiss = ::dismissOverlay,
                     )
 
-                    MenuRoute.AmbienceMode -> ToggleOptionSelectorContent(
-                        panelTestTag = "panel_ambience_mode",
+                    MenuRoute.AmbienceMode -> AmbienceModeSelectorContent(
                         isEnabled = isAmbienceModeEnabled,
-                        offTestTag = "btn_ambience_mode_off",
-                        onTestTag = "btn_ambience_mode_on",
-                        onEnabledChanged = { isEnabled ->
+                        selectedStyle = playerPreferences.ambienceModeStyle,
+                        onSelectOff = {
                             setAmbienceModeEnabled(
-                                isEnabled = isEnabled,
+                                isEnabled = false,
+                                shouldShowControls = false,
+                            )
+                        },
+                        onSelectStyle = { style ->
+                            viewModel.updateAmbienceModeStyle(style)
+                            setAmbienceModeEnabled(
+                                isEnabled = true,
                                 shouldShowControls = false,
                             )
                         },
@@ -1527,6 +1539,7 @@ fun InfoView(
 @Composable
 private fun AmbienceBackground(
     mediaKey: String?,
+    style: AmbienceModeStyle,
     videoViewRect: AndroidRect?,
     hasRenderedFirstFrame: Boolean,
     isPlaying: Boolean,
@@ -1537,6 +1550,8 @@ private fun AmbienceBackground(
     onFrameCaptured: (String?, Bitmap) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tuning = remember(style) { style.tuning() }
+    val currentTuning = rememberUpdatedState(tuning)
     val context = LocalContext.current
     val view = LocalView.current
     val rootView = view.rootView
@@ -1640,7 +1655,7 @@ private fun AmbienceBackground(
                         isDisplayedFrameNearBlack -> false
                         else -> {
                             consecutiveNearBlackFrameCount++
-                            consecutiveNearBlackFrameCount >= AMBIENCE_FRAME_NEAR_BLACK_CONFIRM_COUNT
+                            consecutiveNearBlackFrameCount >= currentTuning.value.nearBlackConfirmCount
                         }
                     }
 
@@ -1685,30 +1700,75 @@ private fun AmbienceBackground(
             }
             delay(
                 if (currentIsPlaying.value) {
-                    AMBIENCE_FRAME_CAPTURE_PLAYING_INTERVAL_MS
+                    currentTuning.value.captureIntervalMs
                 } else {
-                    AMBIENCE_FRAME_CAPTURE_PAUSED_INTERVAL_MS
+                    currentTuning.value.pausedCaptureIntervalMs
                 },
             )
         }
     }
 
-    frameBitmap?.let { currentFrameBitmap ->
-        Image(
-            bitmap = currentFrameBitmap.asImageBitmap(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-                .fillMaxSize()
-                .blur(48.dp),
-            alpha = 0.9f,
+    val rootWidthPx = rootView.width.toFloat().coerceAtLeast(1f)
+    val rootHeightPx = rootView.height.toFloat().coerceAtLeast(1f)
+    val agslRenderEffect = remember(style, rootWidthPx, rootHeightPx, captureRect) {
+        createAmbienceRenderEffect(
+            style = style,
+            rootWidthPx = rootWidthPx,
+            rootHeightPx = rootHeightPx,
+            videoRect = captureRect,
         )
     }
-    Box(
-        modifier = modifier
+    val fallbackColorFilter = remember(style) {
+        createAmbienceFallbackColorFilter(style)
+    }
+    val imageModifier = if (agslRenderEffect != null) {
+        modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f)),
-    )
+            .graphicsLayer {
+                renderEffect = agslRenderEffect
+            }
+    } else {
+        modifier
+            .fillMaxSize()
+            .blur(tuning.fallbackBlurDp.dp)
+    }
+    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+        if (tuning.useSmoothCrossfade) {
+            androidx.compose.animation.Crossfade(
+                targetState = frameBitmap,
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 320),
+                label = "ambience_crossfade",
+            ) { currentFrameBitmap ->
+                if (currentFrameBitmap != null && !currentFrameBitmap.isRecycled) {
+                    Image(
+                        bitmap = currentFrameBitmap.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        colorFilter = if (agslRenderEffect == null) fallbackColorFilter else null,
+                        modifier = imageModifier,
+                    )
+                }
+            }
+        } else {
+            val currentFrameBitmap = frameBitmap
+            if (currentFrameBitmap != null && !currentFrameBitmap.isRecycled) {
+                Image(
+                    bitmap = currentFrameBitmap.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = if (agslRenderEffect == null) fallbackColorFilter else null,
+                    modifier = imageModifier,
+                )
+            }
+        }
+        if (agslRenderEffect == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = tuning.fallbackDimAlpha)),
+            )
+        }
+    }
 }
 
 private suspend fun capturePlayerFrame(
@@ -1997,9 +2057,10 @@ private fun Bitmap.ambienceFrameLuma(): AmbienceFrameLuma {
     var maxLuma = 0f
     val pixels = IntArray(width)
 
-    for (y in 0 until height) {
+    for (y in 0 until height step 2) {
         getPixels(pixels, 0, width, 0, y, width, 1)
-        for (pixel in pixels) {
+        for (x in 0 until width step 2) {
+            val pixel = pixels[x]
             val alpha = pixel ushr 24
             if (alpha <= AMBIENCE_VISIBLE_ALPHA_THRESHOLD) continue
 

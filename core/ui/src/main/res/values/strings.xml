@@ -698,4 +698,7 @@
     <string name="continue_button_photo_choose">Choose photo</string>
     <string name="continue_button_photo_reset">Use default style</string>
     <string name="continue_button_photo_failed">Could not load selected photo</string>
+    <string name="ambience_style_instant_vivid">Instant Vivid</string>
+    <string name="ambience_style_instant_balanced">Instant Balanced</string>
+    <string name="ambience_style_smooth_cinema">Smooth Cinema</string>
 </resources>

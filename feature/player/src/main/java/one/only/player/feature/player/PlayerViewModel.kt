@@ -48,6 +48,7 @@ import one.only.player.core.model.PlaybackMark
 import one.only.player.core.model.PlayerPreferences
 import one.only.player.core.model.Video
 import one.only.player.core.model.VideoContentScale
+import one.only.player.core.model.AmbienceModeStyle
 import one.only.player.core.model.VideoHorizontalPosition
 import one.only.player.core.model.VideoFilterPreset
 import one.only.player.core.model.toAudioEqualizerPreset
@@ -251,6 +252,14 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesRepository.updatePlayerPreferences {
                 it.copy(playerVideoHorizontalPosition = horizontalPosition)
+            }
+        }
+    }
+
+    fun updateAmbienceModeStyle(style: AmbienceModeStyle) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(ambienceModeStyle = style)
             }
         }
     }

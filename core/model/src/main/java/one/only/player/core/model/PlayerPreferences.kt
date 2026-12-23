@@ -15,6 +15,7 @@ data class PlayerPreferences(
     val lastPlayerScreenOrientation: LastPlayerScreenOrientation? = null,
     val playerVideoZoom: VideoContentScale = VideoContentScale.BEST_FIT,
     val playerVideoHorizontalPosition: VideoHorizontalPosition = VideoHorizontalPosition.CENTER,
+    val ambienceModeStyle: AmbienceModeStyle = AmbienceModeStyle.INSTANT_VIVID,
     val defaultPlaybackSpeed: Float = 1.0f,
     val shouldApplyVideoFilters: Boolean = false,
     val videoBrightness: Float = DEFAULT_VIDEO_BRIGHTNESS,
