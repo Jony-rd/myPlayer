@@ -217,6 +217,8 @@ class PlayerService : MediaSessionService() {
     @Inject
     lateinit var imageLoader: ImageLoader
 
+    private var pendingExplicitStartMediaId: String? = null
+    private var pendingExplicitStartPositionMs: Long? = null
     private val playerPreferences: PlayerPreferences
         get() = preferencesRepository.playerPreferences.value
 
@@ -400,7 +402,14 @@ class PlayerService : MediaSessionService() {
                     playerSpecificSubtitleSpeed = metadata.subtitleSpeed ?: 1f
                 }
 
-                val resumePositionMs = metadata.positionMs?.takeIf { playerPreferences.resume == Resume.YES }
+                val explicitStartPositionMs = pendingExplicitStartPositionMs
+                    ?.takeIf { mediaItem.mediaId == pendingExplicitStartMediaId }
+                if (explicitStartPositionMs != null) {
+                    pendingExplicitStartPositionMs = null
+                    pendingExplicitStartMediaId = null
+                }
+                val resumePositionMs = explicitStartPositionMs
+                    ?: metadata.positionMs?.takeIf { playerPreferences.resume == Resume.YES }
                 if (metadata.isApproximateSeekEnabled) {
                     serviceScope.launch(Dispatchers.IO) {
                         val seekMap = preciseSeekCoordinator.awaitSeekMapForStartup(mediaItem)
@@ -1401,6 +1410,13 @@ class PlayerService : MediaSessionService() {
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = serviceScope.future(Dispatchers.Default) {
             preciseSeekCoordinator.clearPreciseMediaIds()
             val updatedMediaItems = updatedMediaItemsWithMetadata(mediaItems)
+            if (startPositionMs != C.TIME_UNSET && startPositionMs >= 0L) {
+                pendingExplicitStartMediaId = updatedMediaItems.getOrNull(startIndex)?.mediaId
+                pendingExplicitStartPositionMs = startPositionMs
+            } else {
+                pendingExplicitStartMediaId = null
+                pendingExplicitStartPositionMs = null
+            }
             preciseSeekCoordinator.prepareCachedMediaItems(updatedMediaItems)
             artworkLoader.loadInBackground(updatedMediaItems)
             return@future MediaSession.MediaItemsWithStartPosition(updatedMediaItems, startIndex, startPositionMs)

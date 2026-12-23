@@ -58,6 +58,7 @@ fun MediaView(
     contentPadding: PaddingValues = PaddingValues(),
     selectionManager: SelectionManager = rememberSelectionManager(),
     lazyGridState: LazyGridState = rememberLazyGridState(),
+    headerContent: (@Composable () -> Unit)? = null,
     onFolderClick: (Folder) -> Unit,
     onVideoClick: (Video) -> Unit,
     onVideoLoaded: (Uri) -> Unit,
@@ -100,6 +101,11 @@ fun MediaView(
             verticalArrangement = Arrangement.spacedBy(itemSpacing),
             horizontalArrangement = Arrangement.spacedBy(0.dp),
         ) {
+            if (headerContent != null) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    headerContent()
+                }
+            }
             if (shouldShowHeaders && rootFolder.folderList.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     ListSectionTitle(

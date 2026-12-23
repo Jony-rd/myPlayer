@@ -692,4 +692,10 @@
     <string name="video_position_left">Left</string>
     <string name="video_position_center">Center</string>
     <string name="video_position_right">Right</string>
+    <string name="last_played_folder">Last played folder</string>
+    <string name="continue_watching">Continue watching</string>
+    <string name="continue_button_photo_title">Continue button photo</string>
+    <string name="continue_button_photo_choose">Choose photo</string>
+    <string name="continue_button_photo_reset">Use default style</string>
+    <string name="continue_button_photo_failed">Could not load selected photo</string>
 </resources>

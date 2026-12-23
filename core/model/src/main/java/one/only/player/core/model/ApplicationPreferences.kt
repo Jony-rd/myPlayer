@@ -56,6 +56,7 @@ data class ApplicationPreferences(
     val updateChannel: UpdateChannel = UpdateChannel.STABLE,
     val manualVideoPaths: List<StoragePath> = emptyList(),
     val pendingExternalVideoPaths: List<StoragePath> = emptyList(),
+    val continueButtonPhotoPath: String? = null,
 ) {
 
     fun isPathExcluded(path: StoragePath): Boolean = excludeFolders.any(path::isInside)

@@ -4,6 +4,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectTapGestures as detectGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,7 +53,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import one.only.player.core.common.Logger
 import one.only.player.core.common.Utils
 import one.only.player.core.common.extensions.canonicalPathOrSelf
@@ -86,6 +92,8 @@ import one.only.player.core.ui.theme.OnlyPlayerTheme
 import one.only.player.feature.videopicker.composables.AddToPlaylistDialog
 import one.only.player.feature.videopicker.composables.MediaPickerPathPanel
 import one.only.player.feature.videopicker.composables.MediaPickerPathScope
+import one.only.player.feature.videopicker.composables.ContinueWatchingButton
+import one.only.player.feature.videopicker.composables.LastPlayedFolderRow
 import one.only.player.feature.videopicker.composables.MediaView
 import one.only.player.feature.videopicker.composables.MenuAction
 import one.only.player.feature.videopicker.composables.MenuActionsPopup
@@ -122,6 +130,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun MediaPickerRoute(
     viewModel: MediaPickerViewModel = hiltViewModel(),
     onPlayVideo: (video: Video, playerPreferences: PlayerPreferences) -> Unit,
+    onResumeVideo: (video: Video, playerPreferences: PlayerPreferences, resumePositionMs: Long) -> Unit = { video, prefs, _ -> onPlayVideo(video, prefs) },
     onPlayUri: (uri: Uri) -> Unit,
     onFolderClick: (folderPath: String, screenMode: MediaPickerScreenMode) -> Unit,
     onAncestorFolderClick: (folderPath: String, screenMode: MediaPickerScreenMode) -> Unit,
@@ -143,6 +152,7 @@ fun MediaPickerRoute(
     MediaPickerScreen(
         uiState = uiState,
         onPlayVideo = onPlayVideo,
+        onResumeVideo = onResumeVideo,
         onPlayUri = onPlayUri,
         onNavigateUp = onNavigateUp,
         onNavigateHome = onNavigateHome,
@@ -178,6 +188,7 @@ internal fun MediaPickerScreen(
     onNavigateUp: () -> Unit = {},
     onNavigateHome: () -> Unit = {},
     onPlayVideo: (Video, PlayerPreferences) -> Unit = { _, _ -> },
+    onResumeVideo: (Video, PlayerPreferences, Long) -> Unit = { video, prefs, _ -> onPlayVideo(video, prefs) },
     onPlayUri: (Uri) -> Unit = {},
     onFolderClick: (String, MediaPickerScreenMode) -> Unit = { _, _ -> },
     onAncestorFolderClick: (String, MediaPickerScreenMode) -> Unit = { _, _ -> },
@@ -199,9 +210,44 @@ internal fun MediaPickerScreen(
     val scrollBehavior = MiuixScrollBehavior()
     val context = LocalContext.current
     var restoredPlaybackAnchor by rememberSaveable { mutableStateOf<String?>(null) }
+    val coroutineScope = rememberCoroutineScope()
+    var shouldShowContinuePhotoDialog by rememberSaveable { mutableStateOf(false) }
     val selectVideoFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
         onResult = { it?.let { onPlayUri(it) } },
+    )
+    val selectContinuePhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            coroutineScope.launch {
+                val savedPath = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.filesDir.listFiles { file ->
+                            file.name.startsWith("continue_button_") && file.name.endsWith(".img")
+                        }?.forEach { it.delete() }
+                        val targetFile = File(context.filesDir, "continue_button_${System.currentTimeMillis()}.img")
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            targetFile.outputStream().use { output -> input.copyTo(output) }
+                        } ?: return@runCatching null
+                        targetFile.absolutePath
+                    }.getOrNull()
+                }
+                if (savedPath != null) {
+                    onEvent(
+                        MediaPickerUiEvent.UpdateMenu {
+                            it.copy(continueButtonPhotoPath = savedPath)
+                        },
+                    )
+                } else {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.continue_button_photo_failed),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        },
     )
 
     var shouldShowQuickSettingsDialog by rememberSaveable { mutableStateOf(false) }
@@ -619,10 +665,44 @@ internal fun MediaPickerScreen(
                                     if (rootFolder == null || rootFolder.folderList.isEmpty() && rootFolder.mediaList.isEmpty()) {
                                         NoVideosFound(contentPadding = updatedScaffoldPadding)
                                     } else {
+                                        val homeLastPlayedVideo = rootFolder.recentlyPlayedVideo.takeIf {
+                                            uiState.folderPath == null &&
+                                                !isRecycleBinMode &&
+                                                !isMoveMode &&
+                                                !selectionManager.isInSelectionMode
+                                        }
+                                        val homeLastPlayedFolderPath = homeLastPlayedVideo?.let { video ->
+                                            video.parentPath.takeIf { it.isNotBlank() }
+                                                ?: File(video.path).parent
+                                        }?.takeIf { it.isNotBlank() }
+                                        val homeLastPlayedFolderName = homeLastPlayedFolderPath
+                                            ?.trimEnd('/')
+                                            ?.substringAfterLast('/')
+                                            ?.takeIf { it.isNotBlank() }
                                         MediaView(
                                             rootFolder = rootFolder,
                                             preferences = uiState.preferences,
                                             layoutDirectory = layoutDirectoryPath?.let(StoragePath::of),
+                                            headerContent = if (
+                                                homeLastPlayedVideo != null &&
+                                                homeLastPlayedFolderPath != null &&
+                                                homeLastPlayedFolderName != null
+                                            ) {
+                                                {
+                                                    LastPlayedFolderRow(
+                                                        folderName = homeLastPlayedFolderName,
+                                                        video = homeLastPlayedVideo,
+                                                        onClick = {
+                                                            onFolderClick(
+                                                                homeLastPlayedFolderPath,
+                                                                MediaPickerScreenMode.LIBRARY,
+                                                            )
+                                                        },
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
                                             onFolderClick = {
                                                 onEvent(MediaPickerUiEvent.CacheFolderSnapshot(it))
                                                 onFolderClick(it.path, uiState.screenMode)
@@ -639,6 +719,32 @@ internal fun MediaPickerScreen(
                         }
                     }
 
+                    val continueVideo = (uiState.mediaDataState as? DataState.Success)
+                        ?.value
+                        ?.recentlyPlayedVideo
+                        ?.takeIf {
+                            uiState.folderPath == null &&
+                                !isRecycleBinMode &&
+                                !isMoveMode &&
+                                !selectionManager.isInSelectionMode &&
+                                moveProgress == null
+                        }
+                    if (continueVideo != null) {
+                        ContinueWatchingButton(
+                            video = continueVideo,
+                            customPhotoPath = uiState.preferences.continueButtonPhotoPath,
+                            onClick = {
+                                val resumeMs = (continueVideo.playbackPosition - CONTINUE_REWIND_MS)
+                                    .coerceAtLeast(0L)
+                                onResumeVideo(continueVideo, uiState.playerPreferences, resumeMs)
+                            },
+                            onLongClick = { shouldShowContinuePhotoDialog = true },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(scaffoldPadding.withBottomFallback())
+                                .padding(end = 18.dp, bottom = 12.dp),
+                        )
+                    }
                     if (moveProgress != null) {
                         MoveProgressButton(
                             progress = moveProgress.completedCount.toFloat() / moveProgress.totalCount.coerceAtLeast(1),
@@ -669,6 +775,50 @@ internal fun MediaPickerScreen(
         }
     }
 
+    if (shouldShowContinuePhotoDialog) {
+        val hasCustomPhoto = !uiState.preferences.continueButtonPhotoPath.isNullOrBlank()
+        AppDialog(
+            title = stringResource(id = R.string.continue_button_photo_title),
+            onDismissRequest = { shouldShowContinuePhotoDialog = false },
+            content = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        text = stringResource(id = R.string.continue_button_photo_choose),
+                        onClick = {
+                            shouldShowContinuePhotoDialog = false
+                            selectContinuePhotoLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                    if (hasCustomPhoto) {
+                        TextButton(
+                            text = stringResource(id = R.string.continue_button_photo_reset),
+                            onClick = {
+                                shouldShowContinuePhotoDialog = false
+                                val oldPath = uiState.preferences.continueButtonPhotoPath
+                                coroutineScope.launch(Dispatchers.IO) {
+                                    oldPath?.let { runCatching { File(it).delete() } }
+                                }
+                                onEvent(
+                                    MediaPickerUiEvent.UpdateMenu {
+                                        it.copy(continueButtonPhotoPath = null)
+                                    },
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    CancelButton(
+                        onClick = { shouldShowContinuePhotoDialog = false },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+        )
+    }
     LaunchedEffect(moveResultMessage) {
         val message = moveResultMessage ?: return@LaunchedEffect
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
@@ -1182,6 +1332,7 @@ private fun resolveRestoreScrollIndex(
 }
 
 private const val TAG = "MediaPickerScreen"
+private const val CONTINUE_REWIND_MS = 3_000L
 private const val REFRESH_INDICATOR_TIMEOUT_MILLIS = 1_500L
 
 private val Folder.folderHeaderOffset: Int

@@ -46,6 +46,13 @@ fun MediaRootPage(
                 launchOrientation = resolveLaunchOrientation(playerPreferences),
             )
         },
+        onResumeVideo = { video, playerPreferences, resumePositionMs ->
+            context.startPlayerActivity(
+                uri = video.uriString.toUri(),
+                launchOrientation = resolveLaunchOrientation(playerPreferences),
+                positionMs = resumePositionMs,
+            )
+        },
         onPlayUri = context::startPlayerActivity,
         onFolderClick = { folderPath, screenMode ->
             navController.navigateToMediaPickerScreen(
@@ -79,6 +86,13 @@ fun NavGraphBuilder.mediaDetailNavGraph(
             context.startPlayerActivity(
                 uri = video.uriString.toUri(),
                 launchOrientation = resolveLaunchOrientation(playerPreferences),
+            )
+        },
+        onResumeVideo = { video, playerPreferences, resumePositionMs ->
+            context.startPlayerActivity(
+                uri = video.uriString.toUri(),
+                launchOrientation = resolveLaunchOrientation(playerPreferences),
+                positionMs = resumePositionMs,
             )
         },
         onPlayUri = context::startPlayerActivity,
@@ -163,6 +177,7 @@ private fun Context.startPlayerActivity(
     uri: Uri,
     launchOrientation: Int? = null,
     playlist: List<Uri> = emptyList(),
+    positionMs: Long? = null,
 ) {
     val activityClass = launchOrientation.playerActivityClass()
     val intent = Intent(this, activityClass).apply {
@@ -173,6 +188,9 @@ private fun Context.startPlayerActivity(
         }
         if (playlist.isNotEmpty()) {
             putParcelableArrayListExtra("video_list", ArrayList(playlist))
+        }
+        positionMs?.takeIf { it >= 0L }?.let {
+            putExtra("position", it.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
         }
     }
     startActivity(intent)
