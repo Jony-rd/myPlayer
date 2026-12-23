@@ -29,6 +29,7 @@ fun PlayerControl.labelRes(): Int = when (this) {
     PlayerControl.MARK -> R.string.playback_marks
     PlayerControl.CHAPTERS -> R.string.chapters
     PlayerControl.SCALE -> R.string.video_zoom
+    PlayerControl.VIDEO_POSITION -> R.string.video_position
     PlayerControl.DECODER -> R.string.decoder_priority
     PlayerControl.AMBIENCE_MODE -> R.string.ambience_mode
     PlayerControl.VIDEO_FILTERS -> R.string.video_filters
@@ -61,6 +62,7 @@ fun PlayerControl.icon(): ImageVector = when (this) {
     PlayerControl.MARK -> AppIcons.History
     PlayerControl.CHAPTERS -> AppIcons.PlaylistPlay
     PlayerControl.SCALE -> AppIcons.Frame
+    PlayerControl.VIDEO_POSITION -> AppIcons.VideoPositionCenter
     PlayerControl.DECODER -> AppIcons.Decoder
     PlayerControl.AMBIENCE_MODE -> AppIcons.Ambience
     PlayerControl.VIDEO_FILTERS -> AppIcons.Sensitivity

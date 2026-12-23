@@ -2,10 +2,14 @@ package one.only.player.feature.player.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import one.only.player.core.model.PlayerControl
+import one.only.player.core.model.VideoHorizontalPosition
 import one.only.player.core.ui.extensions.icon
 import one.only.player.core.ui.extensions.id
 import one.only.player.core.ui.extensions.label
+import one.only.player.feature.player.extensions.icon
+import one.only.player.feature.player.extensions.nameRes
 
 // 控件点击后的行为：要么打开面板，要么直接执行
 internal sealed interface PlayerControlAction {
@@ -32,6 +36,8 @@ internal fun playerControlBindings(
     isPipSupported: Boolean,
     isTakingScreenshot: Boolean,
     hasChapters: Boolean,
+    videoHorizontalPosition: VideoHorizontalPosition,
+    onSwitchVideoHorizontalPosition: () -> Unit,
     onRotate: () -> Unit,
     onPictureInPicture: () -> Unit,
     onScreenshot: () -> Unit,
@@ -71,6 +77,14 @@ internal fun playerControlBindings(
         binding(
             control = PlayerControl.SCALE,
             action = PlayerControlAction.OpenPanel(MenuRoute.VideoContentScale),
+        ),
+        PlayerControlBinding(
+            control = PlayerControl.VIDEO_POSITION,
+            icon = videoHorizontalPosition.icon(),
+            label = stringResource(videoHorizontalPosition.nameRes()),
+            menuTestTag = PlayerControl.VIDEO_POSITION.menuTestTag(),
+            cornerTestTag = PlayerControl.VIDEO_POSITION.cornerTestTag(),
+            action = PlayerControlAction.Execute(onSwitchVideoHorizontalPosition),
         ),
         binding(
             control = PlayerControl.DECODER,

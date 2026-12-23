@@ -23,6 +23,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import one.only.player.core.common.Logger
 import one.only.player.core.model.VideoContentScale
+import one.only.player.core.model.VideoHorizontalPosition
+import one.only.player.core.model.next
 import one.only.player.feature.player.extensions.copy
 import one.only.player.feature.player.extensions.next
 import one.only.player.feature.player.extensions.videoZoom
@@ -32,6 +34,7 @@ import one.only.player.feature.player.extensions.videoZoom
 fun rememberVideoZoomAndContentScaleState(
     player: Player,
     initialContentScale: VideoContentScale,
+    initialHorizontalPosition: VideoHorizontalPosition = VideoHorizontalPosition.CENTER,
     isZoomGestureEnabled: Boolean,
     isPanGestureEnabled: Boolean,
     onEvent: (VideoZoomEvent) -> Unit = {},
@@ -41,6 +44,7 @@ fun rememberVideoZoomAndContentScaleState(
         VideoZoomAndContentScaleState(
             player = player,
             initialContentScale = initialContentScale,
+            initialHorizontalPosition = initialHorizontalPosition,
             isZoomGestureEnabled = isZoomGestureEnabled,
             isPanGestureEnabled = isPanGestureEnabled,
             onEvent = onEvent,
@@ -50,6 +54,9 @@ fun rememberVideoZoomAndContentScaleState(
     LaunchedEffect(player) { videoZoomAndContentScaleState.observe() }
     LaunchedEffect(initialContentScale) {
         videoZoomAndContentScaleState.updateContentScaleFromPreferences(initialContentScale)
+    }
+    LaunchedEffect(initialHorizontalPosition) {
+        videoZoomAndContentScaleState.updateHorizontalPositionFromPreferences(initialHorizontalPosition)
     }
     LaunchedEffect(isZoomGestureEnabled, isPanGestureEnabled) {
         videoZoomAndContentScaleState.updateGestureSettings(
@@ -64,6 +71,7 @@ fun rememberVideoZoomAndContentScaleState(
 class VideoZoomAndContentScaleState(
     private val player: Player,
     initialContentScale: VideoContentScale,
+    initialHorizontalPosition: VideoHorizontalPosition = VideoHorizontalPosition.CENTER,
     isZoomGestureEnabled: Boolean = true,
     isPanGestureEnabled: Boolean = true,
     private val onEvent: (VideoZoomEvent) -> Unit,
@@ -78,17 +86,17 @@ class VideoZoomAndContentScaleState(
 
     var videoContentScale: VideoContentScale by mutableStateOf(initialContentScale)
         private set
-
+    var horizontalPosition: VideoHorizontalPosition by mutableStateOf(initialHorizontalPosition)
+        private set
     var zoom: Float by mutableFloatStateOf(1f)
         private set
-
     var offset: Offset by mutableStateOf(Offset.Zero)
         private set
-
     var isZooming: Boolean by mutableStateOf(false)
         private set
-
     var shouldShowContentScaleIndicator: Boolean by mutableStateOf(false)
+        private set
+    var shouldShowHorizontalPositionIndicator: Boolean by mutableStateOf(false)
         private set
 
     private var isZoomGestureEnabled: Boolean by mutableStateOf(isZoomGestureEnabled)
@@ -96,23 +104,23 @@ class VideoZoomAndContentScaleState(
 
     val canPanHorizontally: Boolean
         get() = canPanVideo() && maxPanX() > 0f
-
     val canPanVertically: Boolean
         get() = canPanVideo() && maxPanY() > 0f
-
     val canPanZoomedVideo: Boolean
         get() = canPanHorizontally || canPanVertically
 
     private var containerSize: Size by mutableStateOf(Size.Zero)
     private var baseContentSize: Size by mutableStateOf(Size.Zero)
-
+    private var pendingHorizontalAlignmentReset: Boolean = true
+    private var lastObservedMediaKey: String? = null
     private var showContentScaleJob: Job? = null
+    private var showHorizontalPositionJob: Job? = null
 
     fun onVideoContentScaleChanged(newContentScale: VideoContentScale) {
         val previousContentScale = videoContentScale
         videoContentScale = newContentScale
         zoom = 1f
-        offset = Offset.Zero
+        resetOffsetToHorizontalPosition(resetY = true)
         Logger.info(
             TAG,
             "Video content scale changed from=$previousContentScale to=$newContentScale",
@@ -126,8 +134,29 @@ class VideoZoomAndContentScaleState(
         if (videoContentScale == newContentScale) return
         videoContentScale = newContentScale
         zoom = 1f
-        offset = Offset.Zero
+        resetOffsetToHorizontalPosition(resetY = true)
         updateVideoScaleMetadataAndSendEvent()
+    }
+
+    fun onVideoHorizontalPositionChanged(newPosition: VideoHorizontalPosition) {
+        horizontalPosition = newPosition
+        resetOffsetToHorizontalPosition(resetY = false)
+        Logger.info(
+            TAG,
+            "Video horizontal position changed to=$newPosition",
+        )
+        onEvent(VideoZoomEvent.HorizontalPositionChanged(horizontalPosition))
+        showHorizontalPositionIndicator()
+    }
+
+    fun switchToNextVideoHorizontalPosition() {
+        onVideoHorizontalPositionChanged(horizontalPosition.next())
+    }
+
+    fun updateHorizontalPositionFromPreferences(newPosition: VideoHorizontalPosition) {
+        if (horizontalPosition == newPosition) return
+        horizontalPosition = newPosition
+        resetOffsetToHorizontalPosition(resetY = false)
     }
 
     fun updateGestureSettings(
@@ -137,7 +166,10 @@ class VideoZoomAndContentScaleState(
         this.isZoomGestureEnabled = isZoomGestureEnabled
         this.isPanGestureEnabled = isPanGestureEnabled
         if (!canPanZoomedVideo) {
-            offset = Offset.Zero
+            offset = Offset(
+                x = if (hasHorizontalSlack()) alignedOffsetX() else 0f,
+                y = 0f,
+            )
         }
     }
 
@@ -147,16 +179,45 @@ class VideoZoomAndContentScaleState(
     ) {
         this.containerSize = containerSize
         this.baseContentSize = baseContentSize
-        offset = offset.coerceInPanBounds()
+        offset = if (pendingHorizontalAlignmentReset || hasHorizontalSlack()) {
+            pendingHorizontalAlignmentReset = false
+            Offset(x = alignedOffsetX(), y = offset.y).coerceInPanBounds()
+        } else {
+            offset.coerceInPanBounds()
+        }
+    }
+
+    /**
+     * Horizontal translation for subtitles so they follow the shifted video and stay centered on it
+     * when horizontal black bars are present, without drifting off-screen when zoomed in.
+     */
+    fun subtitleTranslationX(subtitleWidthPx: Float): Float {
+        if (containerSize == Size.Zero) return 0f
+        val maxSubtitleShift = ((containerSize.width - subtitleWidthPx) / 2f).coerceAtLeast(0f)
+        return offset.x.coerceIn(-maxSubtitleShift, maxSubtitleShift)
     }
 
     private fun shouldShowContentScaleIndicator() {
         showContentScaleJob?.cancel()
+        shouldShowHorizontalPositionIndicator = false
+        showHorizontalPositionJob?.cancel()
         shouldShowContentScaleIndicator = true
         showContentScaleJob = coroutineScope.launch {
             delay(CONTENT_SCALE_INDICATOR_DURATION_MS)
             shouldShowContentScaleIndicator = false
             showContentScaleJob = null
+        }
+    }
+
+    private fun showHorizontalPositionIndicator() {
+        showHorizontalPositionJob?.cancel()
+        shouldShowContentScaleIndicator = false
+        showContentScaleJob?.cancel()
+        shouldShowHorizontalPositionIndicator = true
+        showHorizontalPositionJob = coroutineScope.launch {
+            delay(CONTENT_SCALE_INDICATOR_DURATION_MS)
+            shouldShowHorizontalPositionIndicator = false
+            showHorizontalPositionJob = null
         }
     }
 
@@ -167,7 +228,6 @@ class VideoZoomAndContentScaleState(
     fun onZoomPanGesture(constraints: Constraints, panChange: Offset, zoomChange: Float) {
         if (player.duration == C.TIME_UNSET) return
         if (!isZoomGestureEnabled) return
-
         if (containerSize == Size.Zero) {
             updateVideoContentLayout(
                 containerSize = Size(
@@ -180,20 +240,21 @@ class VideoZoomAndContentScaleState(
                 ),
             )
         }
-
         isZooming = true
         zoom = (zoom * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
         offset = if (isPanGestureEnabled) {
             (offset + panChange).coerceInPanBounds()
         } else {
-            Offset.Zero
+            Offset(
+                x = if (hasHorizontalSlack()) alignedOffsetX() else 0f,
+                y = 0f,
+            )
         }
     }
 
     fun onPanGesture(panChange: Offset) {
         if (player.duration == C.TIME_UNSET) return
         if (!canPanZoomedVideo) return
-
         isZooming = true
         offset = (offset + panChange).coerceInPanBounds()
     }
@@ -205,14 +266,27 @@ class VideoZoomAndContentScaleState(
     }
 
     suspend fun observe() {
-        zoom = player.currentMediaItem?.mediaMetadata?.videoZoom ?: 1f
+        val initialItem = player.currentMediaItem
+        lastObservedMediaKey = initialItem?.playbackKey()
+        zoom = initialItem?.mediaMetadata?.videoZoom ?: 1f
+        resetOffsetToHorizontalPosition(resetY = true)
         player.listen { events ->
-            if (events.contains(Player.EVENT_MEDIA_METADATA_CHANGED)) {
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                val currentItem = player.currentMediaItem
+                val currentKey = currentItem?.playbackKey()
+                if (currentKey != lastObservedMediaKey) {
+                    lastObservedMediaKey = currentKey
+                    zoom = currentItem?.mediaMetadata?.videoZoom ?: 1f
+                    resetOffsetToHorizontalPosition(resetY = true)
+                }
+            } else if (events.contains(Player.EVENT_MEDIA_METADATA_CHANGED)) {
                 zoom = player.currentMediaItem?.mediaMetadata?.videoZoom ?: 1f
                 offset = offset.coerceInPanBounds()
             }
         }
     }
+
+    private fun MediaItem.playbackKey(): String = localConfiguration?.uri?.toString() ?: mediaId
 
     private fun updateVideoScaleMetadataAndSendEvent(zoom: Float = this.zoom) {
         val currentMediaItem = player.currentMediaItem ?: return
@@ -223,13 +297,45 @@ class VideoZoomAndContentScaleState(
         onEvent(VideoZoomEvent.ZoomChanged(currentMediaItem, zoom))
     }
 
+    private fun resetOffsetToHorizontalPosition(resetY: Boolean) {
+        val targetY = if (resetY) 0f else offset.y
+        if (containerSize == Size.Zero || baseContentSize == Size.Zero) {
+            pendingHorizontalAlignmentReset = true
+            offset = Offset(x = 0f, y = targetY)
+            return
+        }
+        pendingHorizontalAlignmentReset = false
+        offset = Offset(x = alignedOffsetX(), y = targetY).coerceInPanBounds()
+    }
+
+    private fun hasHorizontalSlack(): Boolean =
+        containerSize != Size.Zero && baseContentSize != Size.Zero &&
+            baseContentSize.width * zoom <= containerSize.width
+
+    private fun alignedOffsetX(): Float {
+        if (containerSize == Size.Zero || baseContentSize == Size.Zero) return 0f
+        val halfDelta = (containerSize.width - baseContentSize.width * zoom) / 2f
+        return when (horizontalPosition) {
+            VideoHorizontalPosition.CENTER -> 0f
+            // When narrow (halfDelta >= 0), shift negative to touch left edge;
+            // when zoomed wide (halfDelta < 0), shift positive (-halfDelta) to show video's left edge.
+            VideoHorizontalPosition.LEFT -> -halfDelta
+            VideoHorizontalPosition.RIGHT -> halfDelta
+        }
+    }
+
     private fun canPanVideo(): Boolean = isZoomGestureEnabled && isPanGestureEnabled
 
     private fun Offset.coerceInPanBounds(): Offset {
-        val maxX = maxPanX()
+        val targetX = if (hasHorizontalSlack()) {
+            alignedOffsetX()
+        } else {
+            val maxX = maxPanX()
+            x.coerceIn(-maxX, maxX)
+        }
         val maxY = maxPanY()
         return Offset(
-            x = x.coerceIn(-maxX, maxX),
+            x = targetX,
             y = y.coerceIn(-maxY, maxY),
         )
     }
@@ -243,5 +349,6 @@ class VideoZoomAndContentScaleState(
 
 sealed interface VideoZoomEvent {
     data class ContentScaleChanged(val contentScale: VideoContentScale) : VideoZoomEvent
+    data class HorizontalPositionChanged(val horizontalPosition: VideoHorizontalPosition) : VideoZoomEvent
     data class ZoomChanged(val mediaItem: MediaItem, val zoom: Float) : VideoZoomEvent
 }

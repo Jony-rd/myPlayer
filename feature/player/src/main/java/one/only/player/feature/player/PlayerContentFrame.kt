@@ -175,16 +175,23 @@ fun PlayerContentFrame(
             if (!presentationState.coverSurface) {
                 val subtitleModifier = if (isAssSubtitleSelected) {
                     val subtitleScale = min(fillX, fillY)
+                    val subtitleWidthPx = contentVideoWidth * subtitleScale
                     Modifier
                         .requiredSize(contentSurfaceWidthDp, contentSurfaceHeightDp)
                         .graphicsLayer {
                             scaleX = subtitleScale
                             scaleY = subtitleScale
+                            translationX = videoZoomAndContentScaleState.subtitleTranslationX(subtitleWidthPx)
                         }
                 } else {
-                    val subtitleWidthDp = with(density) { min(containerWidth, contentVideoWidth * baseScaleX).toDp() }
+                    val subtitleWidthPx = min(containerWidth, contentVideoWidth * baseScaleX)
+                    val subtitleWidthDp = with(density) { subtitleWidthPx.toDp() }
                     val subtitleHeightDp = with(density) { min(containerHeight, contentVideoHeight * baseScaleY).toDp() }
-                    Modifier.requiredSize(subtitleWidthDp, subtitleHeightDp)
+                    Modifier
+                        .requiredSize(subtitleWidthDp, subtitleHeightDp)
+                        .graphicsLayer {
+                            translationX = videoZoomAndContentScaleState.subtitleTranslationX(subtitleWidthPx)
+                        }
                 }
                 SubtitleView(
                     modifier = subtitleModifier,

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">My Player</string>
+    <string name="app_name" translatable="false">myPlayer Plus</string>
     <string name="about_description">Version and device info</string>
     <string name="about_name">About</string>
     <string name="appearance_description">Adjust the app to your liking</string>
@@ -688,4 +688,8 @@
     <string name="layout_independent_config">Independent configuration</string>
     <string name="quick_settings_edit_global">Editing global defaults</string>
     <string name="quick_settings_parent_override">This folder still inherits an independent configuration from its parent</string>
+    <string name="video_position">Video position</string>
+    <string name="video_position_left">Left</string>
+    <string name="video_position_center">Center</string>
+    <string name="video_position_right">Right</string>
 </resources>

@@ -281,6 +281,7 @@ internal fun MediaPlayerScreen(
     val videoZoomAndContentScaleState = rememberVideoZoomAndContentScaleState(
         player = player,
         initialContentScale = playerPreferences.playerVideoZoom,
+        initialHorizontalPosition = playerPreferences.playerVideoHorizontalPosition,
         isZoomGestureEnabled = playerPreferences.shouldUseZoomControls,
         isPanGestureEnabled = playerPreferences.isPanGestureEnabled,
         onEvent = viewModel::onVideoZoomEvent,
@@ -567,6 +568,10 @@ internal fun MediaPlayerScreen(
         isPipSupported = pictureInPictureState.isPipSupported,
         isTakingScreenshot = isTakingScreenshot,
         hasChapters = chaptersState.chapters.isNotEmpty(),
+        videoHorizontalPosition = videoZoomAndContentScaleState.horizontalPosition,
+        onSwitchVideoHorizontalPosition = {
+            videoZoomAndContentScaleState.switchToNextVideoHorizontalPosition()
+        },
         onRotate = { rotationState.rotate() },
         onPictureInPicture = ::enterPictureInPicture,
         onScreenshot = onScreenshotClick,
@@ -1024,6 +1029,7 @@ internal fun MediaPlayerScreen(
                                 videoZoomAndContentScaleState.isZooming -> InfoView(info = "${(videoZoomAndContentScaleState.zoom * 100).toInt()}%")
 
                                 videoZoomAndContentScaleState.shouldShowContentScaleIndicator -> InfoView(info = stringResource(videoZoomAndContentScaleState.videoContentScale.nameRes()))
+                                videoZoomAndContentScaleState.shouldShowHorizontalPositionIndicator -> InfoView(info = stringResource(videoZoomAndContentScaleState.horizontalPosition.nameRes()))
 
                                 else -> Unit
                             }

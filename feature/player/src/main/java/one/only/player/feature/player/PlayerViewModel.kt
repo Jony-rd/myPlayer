@@ -48,6 +48,7 @@ import one.only.player.core.model.PlaybackMark
 import one.only.player.core.model.PlayerPreferences
 import one.only.player.core.model.Video
 import one.only.player.core.model.VideoContentScale
+import one.only.player.core.model.VideoHorizontalPosition
 import one.only.player.core.model.VideoFilterPreset
 import one.only.player.core.model.toAudioEqualizerPreset
 import one.only.player.core.model.toVideoFilterPreset
@@ -246,6 +247,14 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    fun updateVideoHorizontalPosition(horizontalPosition: VideoHorizontalPosition) {
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(playerVideoHorizontalPosition = horizontalPosition)
+            }
+        }
+    }
+
     fun updateDecoderPriority(decoderPriority: DecoderPriority) {
         viewModelScope.launch {
             preferencesRepository.updatePlayerPreferences {
@@ -374,6 +383,9 @@ class PlayerViewModel @Inject constructor(
         when (event) {
             is VideoZoomEvent.ContentScaleChanged -> {
                 updateVideoContentScale(event.contentScale)
+            }
+            is VideoZoomEvent.HorizontalPositionChanged -> {
+                updateVideoHorizontalPosition(event.horizontalPosition)
             }
             is VideoZoomEvent.ZoomChanged -> {
                 updateVideoZoom(event.mediaItem.toPlaybackStateUri(), event.zoom)

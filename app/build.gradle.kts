@@ -21,7 +21,7 @@ android {
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        applicationId = "one.only.player"
+        applicationId = "one.only.player.plus"
         versionCode = 209
         versionName = "1.0.208"
     }

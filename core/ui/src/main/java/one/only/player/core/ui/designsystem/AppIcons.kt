@@ -109,6 +109,9 @@ object AppIcons {
     val Translate: ImageVector get() = MingCuteTranslate
     val Update: ImageVector get() = MingCuteUpdate
     val Video: ImageVector get() = MingCuteVideo
+    val VideoPositionCenter: ImageVector get() = VideoPositionCenterIcon
+    val VideoPositionLeft: ImageVector get() = VideoPositionLeftIcon
+    val VideoPositionRight: ImageVector get() = VideoPositionRightIcon
     val VolumeUp: ImageVector get() = MingCuteVolumeUp
 
     val HomeLine: ImageVector get() = MingCuteHomeLine
