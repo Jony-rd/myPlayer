@@ -53,7 +53,7 @@ fun MediaRootPage(
                 positionMs = resumePositionMs,
             )
         },
-        onPlayUri = context::startPlayerActivity,
+        onPlayUri = { uri -> context.startPlayerActivity(uri) },
         onFolderClick = { folderPath, screenMode ->
             navController.navigateToMediaPickerScreen(
                 folderId = folderPath,
@@ -88,14 +88,7 @@ fun NavGraphBuilder.mediaDetailNavGraph(
                 launchOrientation = resolveLaunchOrientation(playerPreferences),
             )
         },
-        onResumeVideo = { video, playerPreferences, resumePositionMs ->
-            context.startPlayerActivity(
-                uri = video.uriString.toUri(),
-                launchOrientation = resolveLaunchOrientation(playerPreferences),
-                positionMs = resumePositionMs,
-            )
-        },
-        onPlayUri = context::startPlayerActivity,
+        onPlayUri = { uri -> context.startPlayerActivity(uri) },
         onFolderClick = { folderPath, screenMode ->
             navController.navigateToMediaPickerScreen(
                 folderId = folderPath,
