@@ -70,7 +70,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -165,8 +168,9 @@ import one.only.player.feature.player.ui.DoubleTapIndicator
 import one.only.player.feature.player.ui.LoopModeSelectorContent
 import one.only.player.feature.player.ui.AmbienceModeSelectorContent
 import one.only.player.feature.player.ui.MenuOverlayView
+import one.only.player.feature.player.service.effects.isHdrVideoFormat
 import one.only.player.feature.player.ui.createAmbienceFallbackColorFilter
-import one.only.player.feature.player.ui.createAmbienceRenderEffect
+import one.only.player.feature.player.ui.createEdgeOutwardAmbiencePaint
 import one.only.player.feature.player.ui.tuning
 import one.only.player.feature.player.ui.MenuRootContent
 import one.only.player.feature.player.ui.MenuRoute
@@ -901,12 +905,15 @@ internal fun MediaPlayerScreen(
                         ?.let { with(LocalDensity.current) { it.toDp() } }
                         ?: 0.dp,
                 ) + 16.dp
-                val shouldRenderAmbienceBackground = isAmbienceModeEnabled && player.canUseTextureViewForAmbience()
+                val shouldRenderAmbienceBackground = isAmbienceModeEnabled && player.canRenderAmbienceBackground()
+                val isCurrentVideoHdrOrDolbyVision = player.isHdrOrDolbyVisionVideo()
                 if (shouldRenderAmbienceBackground) {
                     val ambienceMediaKey = player.currentAmbienceMediaKey()
                     AmbienceBackground(
                         mediaKey = ambienceMediaKey,
                         style = playerPreferences.ambienceModeStyle,
+                        isHdrContent = isCurrentVideoHdrOrDolbyVision,
+                        isVideoMirrored = isVideoMirrored,
                         videoViewRect = pictureInPictureState.videoViewRect,
                         hasRenderedFirstFrame = mediaPresentationState.hasRenderedFirstFrame,
                         isPlaying = mediaPresentationState.isPlaying,
@@ -1540,6 +1547,8 @@ fun InfoView(
 private fun AmbienceBackground(
     mediaKey: String?,
     style: AmbienceModeStyle,
+    isHdrContent: Boolean,
+    isVideoMirrored: Boolean,
     videoViewRect: AndroidRect?,
     hasRenderedFirstFrame: Boolean,
     isPlaying: Boolean,
@@ -1599,6 +1608,7 @@ private fun AmbienceBackground(
         }
 
         var captureCount = 0
+        var consecutiveFailureCount = 0
         var consecutiveNearBlackFrameCount = 0
         var isDisplayedFrameNearBlack = false
         var didLogBuffering = false
@@ -1644,6 +1654,7 @@ private fun AmbienceBackground(
                 )
             ) {
                 is AmbienceFrameCaptureResult.Success -> {
+                    consecutiveFailureCount = 0
                     val isNearBlackFrame = result.luma.isNearBlackAmbienceFrame()
                     val shouldUpdateFrame = when {
                         !isNearBlackFrame -> {
@@ -1689,13 +1700,20 @@ private fun AmbienceBackground(
                 }
 
                 is AmbienceFrameCaptureResult.Failure -> {
+                    consecutiveFailureCount++
                     if (!isDisplayedFrameNearBlack) consecutiveNearBlackFrameCount = 0
                     didLogNearBlackFrame = false
                     shouldLogNextSuccess = true
-                    Logger.info(
-                        TAG,
-                        "Ambience capture skipped media=$mediaKey count=$captureCount reason=${result.reason} source=${result.sourceDebug} pixelCopy=${result.pixelCopyResult} rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value} keepImage=${frameBitmap != null}",
-                    )
+                    if (consecutiveFailureCount == 1 || consecutiveFailureCount % 30 == 0) {
+                        Logger.info(
+                            TAG,
+                            "Ambience capture skipped media=$mediaKey count=$captureCount failures=$consecutiveFailureCount reason=${result.reason} source=${result.sourceDebug} pixelCopy=${result.pixelCopyResult} rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value} keepImage=${frameBitmap != null}",
+                        )
+                    }
+                    if (consecutiveFailureCount >= 3) {
+                        delay(AMBIENCE_FRAME_CAPTURE_BUFFERING_RETRY_MS)
+                        continue
+                    }
                 }
             }
             delay(
@@ -1710,43 +1728,76 @@ private fun AmbienceBackground(
 
     val rootWidthPx = rootView.width.toFloat().coerceAtLeast(1f)
     val rootHeightPx = rootView.height.toFloat().coerceAtLeast(1f)
-    val agslRenderEffect = remember(style, rootWidthPx, rootHeightPx, captureRect) {
-        createAmbienceRenderEffect(
-            style = style,
-            rootWidthPx = rootWidthPx,
-            rootHeightPx = rootHeightPx,
-            videoRect = captureRect,
-        )
+    val fallbackColorFilter = remember(style, isHdrContent) {
+        createAmbienceFallbackColorFilter(style = style, isHdrContent = isHdrContent)
     }
-    val fallbackColorFilter = remember(style) {
-        createAmbienceFallbackColorFilter(style)
-    }
-    val imageModifier = if (agslRenderEffect != null) {
-        modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                renderEffect = agslRenderEffect
-            }
-    } else {
-        modifier
-            .fillMaxSize()
-            .blur(tuning.fallbackBlurDp.dp)
-    }
+    val supportsEdgeOutwardShader = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
-        if (tuning.useSmoothCrossfade) {
-            androidx.compose.animation.Crossfade(
-                targetState = frameBitmap,
-                animationSpec = androidx.compose.animation.core.tween(durationMillis = 320),
-                label = "ambience_crossfade",
-            ) { currentFrameBitmap ->
+        if (supportsEdgeOutwardShader) {
+            if (tuning.useSmoothCrossfade) {
+                androidx.compose.animation.Crossfade(
+                    targetState = frameBitmap,
+                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 320),
+                    label = "ambience_edge_crossfade",
+                ) { currentFrameBitmap ->
+                    if (currentFrameBitmap != null && !currentFrameBitmap.isRecycled) {
+                        val edgePaint = remember(
+                            currentFrameBitmap,
+                            style,
+                            rootWidthPx,
+                            rootHeightPx,
+                            captureRect,
+                            isHdrContent,
+                            isVideoMirrored,
+                        ) {
+                            createEdgeOutwardAmbiencePaint(
+                                bitmap = currentFrameBitmap,
+                                style = style,
+                                canvasWidthPx = rootWidthPx,
+                                canvasHeightPx = rootHeightPx,
+                                videoRect = captureRect,
+                                isHdrContent = isHdrContent,
+                                isMirrored = isVideoMirrored,
+                            )
+                        }
+                        if (edgePaint != null) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawIntoCanvas { canvas ->
+                                    canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, edgePaint)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                val currentFrameBitmap = frameBitmap
                 if (currentFrameBitmap != null && !currentFrameBitmap.isRecycled) {
-                    Image(
-                        bitmap = currentFrameBitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        colorFilter = if (agslRenderEffect == null) fallbackColorFilter else null,
-                        modifier = imageModifier,
-                    )
+                    val edgePaint = remember(
+                        currentFrameBitmap,
+                        style,
+                        rootWidthPx,
+                        rootHeightPx,
+                        captureRect,
+                        isHdrContent,
+                        isVideoMirrored,
+                    ) {
+                        createEdgeOutwardAmbiencePaint(
+                            bitmap = currentFrameBitmap,
+                            style = style,
+                            canvasWidthPx = rootWidthPx,
+                            canvasHeightPx = rootHeightPx,
+                            videoRect = captureRect,
+                            isHdrContent = isHdrContent,
+                            isMirrored = isVideoMirrored,
+                        )
+                    }
+                    if (edgePaint != null) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawIntoCanvas { canvas ->
+                                canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, edgePaint)
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -1756,12 +1807,12 @@ private fun AmbienceBackground(
                     bitmap = currentFrameBitmap.asImageBitmap(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    colorFilter = if (agslRenderEffect == null) fallbackColorFilter else null,
-                    modifier = imageModifier,
+                    colorFilter = fallbackColorFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(tuning.fallbackBlurDp.dp),
                 )
             }
-        }
-        if (agslRenderEffect == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2093,17 +2144,22 @@ private fun Bitmap.ambienceFrameLuma(): AmbienceFrameLuma {
 private fun AmbienceFrameLuma.isNearBlackAmbienceFrame(): Boolean = visiblePixelCount == 0 ||
     (average <= AMBIENCE_FRAME_NEAR_BLACK_AVERAGE_LUMA && max <= AMBIENCE_FRAME_NEAR_BLACK_MAX_LUMA)
 
-private fun Player.canUseTextureViewForAmbience(): Boolean {
+private fun Player.canRenderAmbienceBackground(): Boolean {
     if (currentMediaItem?.localConfiguration?.drmConfiguration != null) return false
 
     val videoFormat = currentTracks.groups
         .firstOrNull { it.type == C.TRACK_TYPE_VIDEO }
         ?.getTrackFormat(0)
         ?: return false
-    if (videoFormat.drmInitData != null) return false
+    return videoFormat.drmInitData == null
+}
 
-    val colorTransfer = videoFormat.colorInfo?.colorTransfer
-    return colorTransfer != C.COLOR_TRANSFER_ST2084 && colorTransfer != C.COLOR_TRANSFER_HLG
+private fun Player.isHdrOrDolbyVisionVideo(): Boolean {
+    val videoFormat = currentTracks.groups
+        .firstOrNull { it.type == C.TRACK_TYPE_VIDEO }
+        ?.getTrackFormat(0)
+        ?: return false
+    return videoFormat.isHdrVideoFormat()
 }
 
 private fun Player.currentAmbienceMediaKey(): String {
