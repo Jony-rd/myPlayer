@@ -75,6 +75,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -171,8 +172,8 @@ import one.only.player.feature.player.ui.AmbienceModeSelectorContent
 import one.only.player.feature.player.ui.MenuOverlayView
 import one.only.player.feature.player.service.effects.isHdrVideoFormat
 import one.only.player.feature.player.ui.createAmbienceFallbackColorFilter
-import one.only.player.feature.player.ui.createEdgeOutwardAmbiencePaint
-import one.only.player.feature.player.ui.createSoftAmbienceBitmap
+import one.only.player.feature.player.ui.computeAmbienceBorderDiff
+import one.only.player.feature.player.ui.createMirroredAmbienceShader
 import one.only.player.feature.player.ui.tuning
 import one.only.player.feature.player.ui.MenuRootContent
 import one.only.player.feature.player.ui.MenuRoute
@@ -203,7 +204,7 @@ import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 
 private const val TAG = "MediaPlayerScreen"
-private const val AMBIENCE_FRAME_CAPTURE_MAX_SIZE = 160
+private const val AMBIENCE_FRAME_CAPTURE_MAX_SIZE = 256
 private const val AMBIENCE_FRAME_CAPTURE_PLAYING_INTERVAL_MS = 300L
 private const val AMBIENCE_FRAME_CAPTURE_PAUSED_INTERVAL_MS = 1_000L
 private const val AMBIENCE_FRAME_CAPTURE_BUFFERING_RETRY_MS = 250L
@@ -1583,7 +1584,33 @@ private fun AmbienceBackground(
     val currentPositionMs = rememberUpdatedState(positionMs)
     var shouldPauseForSeek by remember { mutableStateOf(isSeeking) }
     val currentShouldPauseForSeek = rememberUpdatedState(shouldPauseForSeek)
-    var frameBitmap by remember(mediaKey) { mutableStateOf(cachedFrameBitmap) }
+    var framePair by remember(mediaKey) {
+        mutableStateOf(
+            cachedFrameBitmap?.let {
+                AmbienceFramePair(
+                    prev = it,
+                    curr = it,
+                    startTimeNanos = System.nanoTime(),
+                    durationNanos = 0L,
+                )
+            },
+        )
+    }
+    var renderTimeNanos by remember(mediaKey) { mutableStateOf(System.nanoTime()) }
+
+    LaunchedEffect(framePair) {
+        val pair = framePair ?: return@LaunchedEffect
+        if (pair.durationNanos <= 0L) {
+            renderTimeNanos = pair.startTimeNanos
+            return@LaunchedEffect
+        }
+        val endNanos = pair.startTimeNanos + pair.durationNanos
+        while (true) {
+            val now = withFrameNanos { it }
+            renderTimeNanos = now
+            if (now >= endNanos) break
+        }
+    }
 
     LaunchedEffect(isSeeking) {
         if (isSeeking) {
@@ -1599,19 +1626,19 @@ private fun AmbienceBackground(
     DisposableEffect(mediaKey) {
         Logger.info(TAG, "Ambience background mounted media=$mediaKey")
         onDispose {
-            Logger.info(TAG, "Ambience background disposed media=$mediaKey hasImage=${frameBitmap != null}")
+            Logger.info(TAG, "Ambience background disposed media=$mediaKey hasImage=${framePair != null}")
         }
     }
 
     LaunchedEffect(mediaKey, rootView, window, hasRenderedFirstFrame) {
         Logger.info(
             TAG,
-            "Ambience capture effect start media=$mediaKey rect=${captureRect?.ambienceDebugString()} hasFrame=$hasRenderedFirstFrame playing=${currentIsPlaying.value} buffering=${currentIsBuffering.value} hasImage=${frameBitmap != null} root=${rootView.width}x${rootView.height}",
+            "Ambience capture effect start media=$mediaKey rect=${captureRect?.ambienceDebugString()} hasFrame=$hasRenderedFirstFrame playing=${currentIsPlaying.value} buffering=${currentIsBuffering.value} hasImage=${framePair != null} root=${rootView.width}x${rootView.height}",
         )
         if (!hasRenderedFirstFrame) {
             Logger.info(
                 TAG,
-                "Ambience capture delayed for media transition media=$mediaKey window=${window != null} rect=${captureRect?.ambienceDebugString()} keepImage=${frameBitmap != null}",
+                "Ambience capture delayed for media transition media=$mediaKey window=${window != null} rect=${captureRect?.ambienceDebugString()} keepImage=${framePair != null}",
             )
             delay(AMBIENCE_FRAME_CAPTURE_MEDIA_TRANSITION_DELAY_MS)
         }
@@ -1630,7 +1657,7 @@ private fun AmbienceBackground(
                 if (!didLogWaitingForRect) {
                     Logger.info(
                         TAG,
-                        "Ambience capture waiting media=$mediaKey window=${window != null} rect=null hasFrame=$hasRenderedFirstFrame keepImage=${frameBitmap != null}",
+                        "Ambience capture waiting media=$mediaKey window=${window != null} rect=null hasFrame=$hasRenderedFirstFrame keepImage=${framePair != null}",
                     )
                 }
                 didLogWaitingForRect = true
@@ -1644,7 +1671,7 @@ private fun AmbienceBackground(
                     val reason = if (currentShouldPauseForSeek.value) "seek" else "buffering"
                     Logger.info(
                         TAG,
-                        "Ambience capture paused for $reason media=$mediaKey rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value} keepImage=${frameBitmap != null}",
+                        "Ambience capture paused for $reason media=$mediaKey rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value} keepImage=${framePair != null}",
                     )
                 }
                 didLogBuffering = true
@@ -1655,6 +1682,7 @@ private fun AmbienceBackground(
 
             didLogBuffering = false
             captureCount++
+            val cycleStartMs = android.os.SystemClock.elapsedRealtime()
             when (
                 val result = capturePlayerFrame(
                     rootView = rootView,
@@ -1680,27 +1708,54 @@ private fun AmbienceBackground(
                     }
 
                     if (shouldUpdateFrame) {
-                        didLogNearBlackFrame = false
-                        frameBitmap = result.bitmap
-                        onFrameCaptured(mediaKey, result.bitmap)
-                        isDisplayedFrameNearBlack = isNearBlackFrame
-                        if (isNearBlackFrame) {
-                            Logger.info(
-                                TAG,
-                                "Ambience capture accepted stable near-black frame media=$mediaKey count=$captureCount nearBlackCount=$consecutiveNearBlackFrameCount rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value}",
+                        val previousCurr = framePair?.curr
+                        val borderDiff = if (previousCurr != null && !isNearBlackFrame) {
+                            computeAmbienceBorderDiff(previousCurr, result.bitmap)
+                        } else {
+                            null
+                        }
+                        val isTinyJitter = borderDiff != null &&
+                            borderDiff.meanDiff < 0.004f &&
+                            borderDiff.maxDiff < 0.04f
+                        if (isTinyJitter) {
+                            result.bitmap.recycle()
+                        } else {
+                            didLogNearBlackFrame = false
+                            val activeTuning = currentTuning.value
+                            val isSceneCut = previousCurr == null ||
+                                isNearBlackFrame ||
+                                (borderDiff != null && (borderDiff.meanDiff >= activeTuning.sceneCutThreshold || borderDiff.maxDiff >= 0.55f))
+                            val transitionNanos = if (isSceneCut) {
+                                0L
+                            } else {
+                                activeTuning.blendDurationMs * 1_000_000L
+                            }
+                            framePair = AmbienceFramePair(
+                                prev = previousCurr ?: result.bitmap,
+                                curr = result.bitmap,
+                                startTimeNanos = System.nanoTime(),
+                                durationNanos = transitionNanos,
                             )
-                        } else if (shouldLogNextSuccess || captureCount % 10 == 0) {
-                            Logger.info(
-                                TAG,
-                                "Ambience capture success media=$mediaKey count=$captureCount source=${result.sourceDebug} rect=${sourceRect.ambienceDebugString()} capture=${result.size.width}x${result.size.height} avgLuma=${result.luma.average} maxLuma=${result.luma.max} visible=${result.luma.visiblePixelCount} positionMs=${currentPositionMs.value}",
-                            )
+                            onFrameCaptured(mediaKey, result.bitmap)
+                            isDisplayedFrameNearBlack = isNearBlackFrame
+                            if (isNearBlackFrame) {
+                                Logger.info(
+                                    TAG,
+                                    "Ambience capture accepted stable near-black frame media=$mediaKey count=$captureCount nearBlackCount=$consecutiveNearBlackFrameCount rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value}",
+                                )
+                            } else if (shouldLogNextSuccess || captureCount % 10 == 0) {
+                                Logger.info(
+                                    TAG,
+                                    "Ambience capture success media=$mediaKey count=$captureCount source=${result.sourceDebug} rect=${sourceRect.ambienceDebugString()} capture=${result.size.width}x${result.size.height} avgLuma=${result.luma.average} maxLuma=${result.luma.max} visible=${result.luma.visiblePixelCount} positionMs=${currentPositionMs.value}",
+                                )
+                            }
                         }
                     } else {
                         result.bitmap.recycle()
                         if (isNearBlackFrame && !isDisplayedFrameNearBlack && !didLogNearBlackFrame) {
                             Logger.info(
                                 TAG,
-                                "Ambience capture skipped media=$mediaKey count=$captureCount reason=unconfirmed_near_black_frame nearBlackCount=$consecutiveNearBlackFrameCount rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value} keepImage=${frameBitmap != null}",
+                                "Ambience capture skipped media=$mediaKey count=$captureCount reason=unconfirmed_near_black_frame nearBlackCount=$consecutiveNearBlackFrameCount rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value} keepImage=${framePair != null}",
                             )
                         }
                     }
@@ -1716,7 +1771,7 @@ private fun AmbienceBackground(
                     if (consecutiveFailureCount == 1 || consecutiveFailureCount % 30 == 0) {
                         Logger.info(
                             TAG,
-                            "Ambience capture skipped media=$mediaKey count=$captureCount failures=$consecutiveFailureCount reason=${result.reason} source=${result.sourceDebug} pixelCopy=${result.pixelCopyResult} rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value} keepImage=${frameBitmap != null}",
+                            "Ambience capture skipped media=$mediaKey count=$captureCount failures=$consecutiveFailureCount reason=${result.reason} source=${result.sourceDebug} pixelCopy=${result.pixelCopyResult} rect=${sourceRect.ambienceDebugString()} positionMs=${currentPositionMs.value} keepImage=${framePair != null}",
                         )
                     }
                     if (consecutiveFailureCount >= 3) {
@@ -1725,13 +1780,13 @@ private fun AmbienceBackground(
                     }
                 }
             }
-            delay(
-                if (currentIsPlaying.value) {
-                    currentTuning.value.captureIntervalMs
-                } else {
-                    currentTuning.value.pausedCaptureIntervalMs
-                },
-            )
+            val targetIntervalMs = if (currentIsPlaying.value) {
+                currentTuning.value.captureIntervalMs
+            } else {
+                currentTuning.value.pausedCaptureIntervalMs
+            }
+            val elapsedMs = android.os.SystemClock.elapsedRealtime() - cycleStartMs
+            delay((targetIntervalMs - elapsedMs).coerceAtLeast(8L))
         }
     }
 
@@ -1742,40 +1797,50 @@ private fun AmbienceBackground(
     }
     val supportsEdgeOutwardShader = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+        val activePair = framePair
         if (supportsEdgeOutwardShader) {
-            if (tuning.useSmoothCrossfade) {
-                androidx.compose.animation.Crossfade(
-                    targetState = frameBitmap,
-                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 320),
-                    label = "ambience_edge_crossfade",
-                ) { currentFrameBitmap ->
-                    EdgeOutwardAmbienceLayer(
-                        frameBitmap = currentFrameBitmap,
-                        style = style,
-                        brightness = brightness,
-                        postBlurDp = tuning.postBlurDp,
-                        rootWidthPx = rootWidthPx,
-                        rootHeightPx = rootHeightPx,
-                        captureRect = captureRect,
-                        isHdrContent = isHdrContent,
-                        isVideoMirrored = isVideoMirrored,
-                    )
+            if (activePair != null) {
+                val blendProvider: () -> Float = {
+                    if (activePair.durationNanos <= 0L) {
+                        1f
+                    } else {
+                        val elapsed = (renderTimeNanos - activePair.startTimeNanos).coerceAtLeast(0L)
+                        val rawT = (elapsed.toFloat() / activePair.durationNanos.toFloat()).coerceIn(0f, 1f)
+                        1f - (1f - rawT) * (1f - rawT)
+                    }
                 }
-            } else {
-                EdgeOutwardAmbienceLayer(
-                    frameBitmap = frameBitmap,
+                // Layer 1: wide silky atmospheric wash (half-res canvas scaled 2x -> 4x cheaper GPU!)
+                MirroredAmbienceLayer(
+                    framePair = activePair,
                     style = style,
                     brightness = brightness,
-                    postBlurDp = tuning.postBlurDp,
+                    blurDp = tuning.wideBlurDp,
+                    isInnerHalo = false,
                     rootWidthPx = rootWidthPx,
                     rootHeightPx = rootHeightPx,
                     captureRect = captureRect,
                     isHdrContent = isHdrContent,
                     isVideoMirrored = isVideoMirrored,
+                    blendProvider = blendProvider,
+                )
+                // Layer 2: tighter radiant inner halo so thin bright lines (spirals, sparks, lamps)
+                // stay clearly visible right beside the video border and melt seamlessly into Layer 1
+                MirroredAmbienceLayer(
+                    framePair = activePair,
+                    style = style,
+                    brightness = brightness,
+                    blurDp = tuning.innerBlurDp,
+                    isInnerHalo = true,
+                    rootWidthPx = rootWidthPx,
+                    rootHeightPx = rootHeightPx,
+                    captureRect = captureRect,
+                    isHdrContent = isHdrContent,
+                    isVideoMirrored = isVideoMirrored,
+                    blendProvider = blendProvider,
                 )
             }
         } else {
-            val currentFrameBitmap = frameBitmap
+            val currentFrameBitmap = activePair?.curr
             val safeBrightness = brightness.coerceIn(
                 PlayerPreferences.MIN_AMBIENCE_MODE_BRIGHTNESS,
                 PlayerPreferences.MAX_AMBIENCE_MODE_BRIGHTNESS,
@@ -1802,56 +1867,74 @@ private fun AmbienceBackground(
     }
 }
 
+private data class AmbienceFramePair(
+    val prev: Bitmap,
+    val curr: Bitmap,
+    val startTimeNanos: Long,
+    val durationNanos: Long,
+)
+
 @Composable
-private fun EdgeOutwardAmbienceLayer(
-    frameBitmap: Bitmap?,
+private fun MirroredAmbienceLayer(
+    framePair: AmbienceFramePair,
     style: AmbienceModeStyle,
     brightness: Float,
-    postBlurDp: Float,
+    blurDp: Float,
+    isInnerHalo: Boolean,
     rootWidthPx: Float,
     rootHeightPx: Float,
     captureRect: AndroidRect?,
     isHdrContent: Boolean,
     isVideoMirrored: Boolean,
+    blendProvider: () -> Float,
 ) {
-    if (frameBitmap == null || frameBitmap.isRecycled) return
-    val softBitmap = remember(frameBitmap) {
-        createSoftAmbienceBitmap(frameBitmap) ?: frameBitmap
-    }
-    if (softBitmap.isRecycled) return
-    val edgePaint = remember(
-        softBitmap,
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
+    val currBitmap = framePair.curr
+    if (currBitmap.isRecycled) return
+    val prevBitmap = framePair.prev.takeIf { !it.isRecycled } ?: currBitmap
+    val shaderState = remember(
+        prevBitmap,
+        currBitmap,
         style,
-        brightness,
-        rootWidthPx,
-        rootHeightPx,
-        captureRect,
         isHdrContent,
         isVideoMirrored,
+        isInnerHalo,
     ) {
-        createEdgeOutwardAmbiencePaint(
-            bitmap = softBitmap,
+        createMirroredAmbienceShader(
+            prevBitmap = prevBitmap,
+            currBitmap = currBitmap,
             style = style,
-            canvasWidthPx = rootWidthPx,
-            canvasHeightPx = rootHeightPx,
-            videoRect = captureRect,
             isHdrContent = isHdrContent,
             isMirrored = isVideoMirrored,
+            isInnerHalo = isInnerHalo,
+        )
+    } ?: return
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize(0.5f)
+            .graphicsLayer {
+                scaleX = 2f
+                scaleY = 2f
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+            .blur(
+                radius = blurDp.dp,
+                edgeTreatment = BlurredEdgeTreatment.Rectangle,
+            ),
+    ) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return@Canvas
+        shaderState.updateDynamicUniforms(
+            canvasWidthPx = size.width,
+            canvasHeightPx = size.height,
+            rootWidthPx = rootWidthPx,
+            rootHeightPx = rootHeightPx,
+            videoRect = captureRect,
+            blend = blendProvider(),
             brightness = brightness,
         )
-    }
-    if (edgePaint != null) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(
-                    radius = postBlurDp.dp,
-                    edgeTreatment = BlurredEdgeTreatment.Rectangle,
-                ),
-        ) {
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, edgePaint)
-            }
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, shaderState.paint)
         }
     }
 }
