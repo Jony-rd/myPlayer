@@ -735,4 +735,14 @@
     <string name="web_player_allow_once">Allow</string>
     <string name="web_player_blocked_popup">Blocked: %1$s</string>
     <string name="web_player_back_again_exit">Press Back again to close browser</string>
+    <string name="web_player_saved_sites">Saved sites</string>
+    <string name="web_player_save_current">Save current page</string>
+    <string name="web_player_already_saved">Saved</string>
+    <string name="web_player_no_saved_sites">No saved sites yet. Tap above to save this page for later.</string>
+    <string name="web_player_blocked_sites_title">Always-blocked sites</string>
+    <string name="web_player_unblock">Unblock</string>
+    <string name="web_player_default_site">Default: fli.cx</string>
+    <string name="web_player_site_saved">Saved for later</string>
+    <string name="web_player_remove">Remove</string>
+    <string name="web_player_blocked_dialog">Blocked popup dialog</string>
 </resources>

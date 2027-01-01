@@ -7,9 +7,12 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.Message
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -75,6 +78,8 @@ import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import one.only.player.core.data.repository.PreferencesRepository
 import one.only.player.core.model.PlayerPreferences
 import one.only.player.core.ui.R
@@ -91,6 +96,11 @@ import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
  * - Passively captures HLS/DASH/MP4 video qualities + ALL English/CC/SDH `.vtt`/`.srt` subtitles.
  * - Hands streams, cookies, headers, and English subtitles straight into PlayerActivity.
  */
+private data class SavedWebSite(
+    val title: String,
+    val url: String,
+)
+
 @AndroidEntryPoint
 class WebPlayerActivity : ComponentActivity() {
 
@@ -98,6 +108,8 @@ class WebPlayerActivity : ComponentActivity() {
         const val EXTRA_INITIAL_URL = "one.only.player.extra.WEB_INITIAL_URL"
         private const val ADBLOCK_PREFS_NAME = "web_player_adblock"
         private const val ADBLOCK_CUSTOM_DOMAINS_KEY = "blocked_domains"
+        private const val BOOKMARKS_PREFS_NAME = "web_player_bookmarks"
+        private const val BOOKMARKS_LIST_KEY = "saved_sites_json"
     }
 
     @Inject
@@ -119,6 +131,11 @@ class WebPlayerActivity : ComponentActivity() {
     private var canGoBack by mutableStateOf(false)
     private var canGoForward by mutableStateOf(false)
     private var showStreamSheet by mutableStateOf(false)
+    private var showBookmarksSheet by mutableStateOf(false)
+    private val savedSites = mutableStateListOf<SavedWebSite>()
+    private val customBlockedList = mutableStateListOf<String>()
+    private var fullscreenVideoView by mutableStateOf<View?>(null)
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var selectedDefaultSubUrl by mutableStateOf<String?>(null)
     private var pendingRedirectUrl by mutableStateOf<String?>(null)
     private var initialSafeUrl: String = ""
@@ -139,6 +156,7 @@ class WebPlayerActivity : ComponentActivity() {
                 .takeIf { it.isNotBlank() }
             ?: PlayerPreferences.DEFAULT_WEB_PLAYER_URL
         loadCustomBlockedDomains()
+        loadSavedSites()
         initialSafeUrl = initialUrl
         WebAdBlocker.getRootDomain(runCatching { Uri.parse(initialUrl).host }.getOrNull())
             ?.let(sessionAllowedRoots::add)
@@ -166,20 +184,10 @@ class WebPlayerActivity : ComponentActivity() {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        GlassToolbarButton(
-                            onClick = { finish() },
-                        ) {
-                            MiuixIcon(
-                                imageVector = AppIcons.Close,
-                                contentDescription = stringResource(R.string.web_player_close),
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
                         val canReturnHome = initialSafeUrl.isNotBlank() &&
                             WebAdBlocker.isCrossSite(runCatching { Uri.parse(currentUrl) }.getOrNull(), initialSafeUrl)
                         GlassToolbarButton(
@@ -195,36 +203,33 @@ class WebPlayerActivity : ComponentActivity() {
                                 imageVector = AppIcons.ArrowBack,
                                 contentDescription = stringResource(R.string.web_player_back),
                                 tint = if (canGoBack || canReturnHome) Color.White else Color.White.copy(alpha = 0.35f),
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
+                        val isCurrentSaved = savedSites.any { it.url == currentUrl }
                         GlassToolbarButton(
-                            onClick = {
-                                if (initialSafeUrl.isNotBlank()) {
-                                    navigateTo(initialSafeUrl)
-                                }
-                            },
+                            onClick = { showBookmarksSheet = true },
                         ) {
                             MiuixIcon(
-                                imageVector = AppIcons.HomeLine,
-                                contentDescription = stringResource(R.string.web_player_home),
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp),
+                                imageVector = if (isCurrentSaved) AppIcons.FavoritesFilled else AppIcons.Bookmark,
+                                contentDescription = stringResource(R.string.web_player_saved_sites),
+                                tint = if (isCurrentSaved) Color(0xFFFFD180) else Color.White,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(38.dp)
+                                .height(34.dp)
                                 .crystalGlass(
-                                    shape = RoundedCornerShape(19.dp),
+                                    shape = RoundedCornerShape(17.dp),
                                     tintAlpha = 0.45f,
                                     highlightAlpha = 0.14f,
                                     rimTopAlpha = 0.48f,
                                     rimBottomAlpha = 0.14f,
                                     elevation = 4.dp,
                                 )
-                                .padding(horizontal = 12.dp),
+                                .padding(horizontal = 10.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             BasicTextField(
@@ -233,7 +238,7 @@ class WebPlayerActivity : ComponentActivity() {
                                 singleLine = true,
                                 textStyle = TextStyle(
                                     color = Color.White,
-                                    fontSize = 13.sp,
+                                    fontSize = 12.sp,
                                 ),
                                 cursorBrush = SolidColor(Color.White),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
@@ -249,7 +254,7 @@ class WebPlayerActivity : ComponentActivity() {
                                         Text(
                                             text = stringResource(R.string.web_player_url_hint),
                                             color = Color.White.copy(alpha = 0.5f),
-                                            fontSize = 13.sp,
+                                            fontSize = 12.sp,
                                         )
                                     }
                                     innerTextField()
@@ -258,7 +263,7 @@ class WebPlayerActivity : ComponentActivity() {
                         }
                         Row(
                             modifier = Modifier
-                                .height(36.dp)
+                                .height(32.dp)
                                 .crystalGlass(
                                     shape = CircleShape,
                                     tintAlpha = if (isAdBlockEnabled) 0.42f else 0.25f,
@@ -272,9 +277,9 @@ class WebPlayerActivity : ComponentActivity() {
                                     isAdBlockEnabled = next
                                     latestAdBlockEnabled = next
                                 }
-                                .padding(horizontal = 10.dp),
+                                .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             MiuixIcon(
                                 imageVector = if (isAdBlockEnabled) AppIcons.Lock else AppIcons.Unlock,
@@ -284,12 +289,12 @@ class WebPlayerActivity : ComponentActivity() {
                                     stringResource(R.string.web_player_adblock_off)
                                 },
                                 tint = if (isAdBlockEnabled) Color(0xFF7CF2A5) else Color.White.copy(alpha = 0.5f),
-                                modifier = Modifier.size(14.dp),
+                                modifier = Modifier.size(13.dp),
                             )
                             Text(
                                 text = if (isAdBlockEnabled) "$blockedAdsCount" else "OFF",
                                 color = if (isAdBlockEnabled) Color(0xFF7CF2A5) else Color.White.copy(alpha = 0.6f),
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -300,7 +305,17 @@ class WebPlayerActivity : ComponentActivity() {
                                 imageVector = AppIcons.Replay,
                                 contentDescription = stringResource(R.string.web_player_refresh),
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        GlassToolbarButton(
+                            onClick = { finish() },
+                        ) {
+                            MiuixIcon(
+                                imageVector = AppIcons.Close,
+                                contentDescription = stringResource(R.string.web_player_close),
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
@@ -727,6 +742,248 @@ class WebPlayerActivity : ComponentActivity() {
                         }
                     }
                 }
+                AnimatedVisibility(
+                    visible = showBookmarksSheet,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.58f))
+                            .clickable { showBookmarksSheet = false },
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 22.dp)
+                                .crystalGlass(
+                                    shape = RoundedCornerShape(24.dp),
+                                    tintAlpha = 0.80f,
+                                    highlightAlpha = 0.22f,
+                                    rimTopAlpha = 0.68f,
+                                    rimBottomAlpha = 0.20f,
+                                    borderWidth = 1.25.dp,
+                                    elevation = 16.dp,
+                                )
+                                .clickable(enabled = false) {}
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.web_player_saved_sites),
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .clickable { showBookmarksSheet = false },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    MiuixIcon(
+                                        imageVector = AppIcons.Close,
+                                        contentDescription = stringResource(R.string.web_player_close),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+
+                            val isSavedNow = savedSites.any { it.url == currentUrl }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (isSavedNow) Color(0xFFFFD180).copy(alpha = 0.18f)
+                                            else Color(0xFF39D98A).copy(alpha = 0.22f),
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (isSavedNow) Color(0xFFFFD180).copy(alpha = 0.65f)
+                                            else Color(0xFF7CF2A5).copy(alpha = 0.65f),
+                                            RoundedCornerShape(14.dp),
+                                        )
+                                        .clickable {
+                                            toggleSaveCurrentSite()
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    MiuixIcon(
+                                        imageVector = if (isSavedNow) AppIcons.FavoritesFilled else AppIcons.Add,
+                                        contentDescription = null,
+                                        tint = if (isSavedNow) Color(0xFFFFD180) else Color(0xFF9DF7BD),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = if (isSavedNow) {
+                                            stringResource(R.string.web_player_already_saved)
+                                        } else {
+                                            stringResource(R.string.web_player_save_current)
+                                        },
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            showBookmarksSheet = false
+                                            navigateTo(PlayerPreferences.DEFAULT_WEB_PLAYER_URL)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    MiuixIcon(
+                                        imageVector = AppIcons.HomeLine,
+                                        contentDescription = stringResource(R.string.web_player_home),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = "fli.cx",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 260.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (savedSites.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.web_player_no_saved_sites),
+                                        color = Color.White.copy(alpha = 0.58f),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                    )
+                                } else {
+                                    savedSites.forEach { site ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(Color.White.copy(alpha = 0.08f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    showBookmarksSheet = false
+                                                    navigateTo(site.url)
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = site.title,
+                                                    color = Color.White,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = site.url,
+                                                    color = Color.White.copy(alpha = 0.52f),
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable { removeSavedSite(site.url) },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                MiuixIcon(
+                                                    imageVector = AppIcons.Delete,
+                                                    contentDescription = stringResource(R.string.web_player_remove),
+                                                    tint = Color.White.copy(alpha = 0.68f),
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (customBlockedList.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.web_player_blocked_sites_title),
+                                        color = Color(0xFFFFD180),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    customBlockedList.forEach { domain ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color.White.copy(alpha = 0.05f))
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = domain,
+                                                color = Color.White.copy(alpha = 0.78f),
+                                                fontSize = 12.sp,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.web_player_unblock),
+                                                color = Color(0xFF9DF7BD),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.clickable { removeCustomBlockedDomain(domain) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                fullscreenVideoView?.let { fsView ->
+                    AndroidView(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black),
+                        factory = { fsView },
+                    )
+                }
             }
         }
     }
@@ -762,6 +1019,7 @@ class WebPlayerActivity : ComponentActivity() {
         WebAdBlocker.getRootDomain(runCatching { Uri.parse(normalized).host }.getOrNull())
             ?.let(sessionAllowedRoots::add)
         userInitiatedUrl = normalized
+        saveLastPage(normalized, null)
         pendingRedirectUrl = null
         detectedStreams.clear()
         detectedSubtitles.clear()
@@ -838,7 +1096,7 @@ class WebPlayerActivity : ComponentActivity() {
     }
 
     private fun launchInPlayer(stream: DetectedWebStream) {
-        val pageUrl = currentUrl.takeIf { it.startsWith("http") } ?: stream.referer
+        val pageUrl = stream.referer?.takeIf { it.startsWith("http") } ?: currentUrl.takeIf { it.startsWith("http") }
         val origin = stream.origin ?: pageUrl?.let { ref ->
             runCatching {
                 val u = Uri.parse(ref)
@@ -880,10 +1138,16 @@ class WebPlayerActivity : ComponentActivity() {
 
     private fun handleSafeBackPress() {
         when {
+            fullscreenVideoView != null -> {
+                fullscreenCallback?.onCustomViewHidden()
+                fullscreenCallback = null
+                fullscreenVideoView = null
+            }
             pendingRedirectUrl != null -> {
                 blockedAdsCount++
                 pendingRedirectUrl = null
             }
+            showBookmarksSheet -> showBookmarksSheet = false
             showStreamSheet -> showStreamSheet = false
             activeWebView?.canGoBack() == true -> activeWebView?.goBack()
             initialSafeUrl.isNotBlank() &&
@@ -959,14 +1223,76 @@ class WebPlayerActivity : ComponentActivity() {
         val saved = prefs.getStringSet(ADBLOCK_CUSTOM_DOMAINS_KEY, emptySet()).orEmpty()
         customBlockedDomains.clear()
         customBlockedDomains.addAll(saved)
+        customBlockedList.clear()
+        customBlockedList.addAll(saved.sorted())
     }
 
     private fun addCustomBlockedDomain(domain: String) {
         val normalized = domain.trim().lowercase().trimEnd('.')
         if (normalized.isEmpty()) return
         customBlockedDomains.add(normalized)
+        if (normalized !in customBlockedList) {
+            customBlockedList.add(normalized)
+            customBlockedList.sort()
+        }
         val prefs = getSharedPreferences(ADBLOCK_PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putStringSet(ADBLOCK_CUSTOM_DOMAINS_KEY, HashSet(customBlockedDomains)).apply()
+    }
+
+    private fun removeCustomBlockedDomain(domain: String) {
+        customBlockedDomains.remove(domain)
+        customBlockedList.remove(domain)
+        val prefs = getSharedPreferences(ADBLOCK_PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putStringSet(ADBLOCK_CUSTOM_DOMAINS_KEY, HashSet(customBlockedDomains)).apply()
+    }
+
+    private fun loadSavedSites() {
+        val prefs = getSharedPreferences(BOOKMARKS_PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(BOOKMARKS_LIST_KEY, null).orEmpty()
+        savedSites.clear()
+        if (raw.isBlank()) return
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val url = obj.optString("url").takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: continue
+                val title = obj.optString("title").ifBlank { Uri.parse(url).host.orEmpty() }
+                savedSites.add(SavedWebSite(title = title, url = url))
+            }
+        }
+    }
+
+    private fun persistSavedSites() {
+        val arr = JSONArray()
+        savedSites.forEach { site ->
+            arr.put(
+                JSONObject()
+                    .put("title", site.title)
+                    .put("url", site.url),
+            )
+        }
+        val prefs = getSharedPreferences(BOOKMARKS_PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(BOOKMARKS_LIST_KEY, arr.toString()).apply()
+    }
+
+    private fun toggleSaveCurrentSite() {
+        val url = currentUrl.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
+        val existingIdx = savedSites.indexOfFirst { it.url == url }
+        if (existingIdx >= 0) {
+            savedSites.removeAt(existingIdx)
+            persistSavedSites()
+            return
+        }
+        val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault(url)
+        val title = currentPageTitle.takeIf { it.isNotBlank() } ?: host
+        savedSites.add(0, SavedWebSite(title = title, url = url))
+        persistSavedSites()
+        Toast.makeText(this, getString(R.string.web_player_site_saved), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun removeSavedSite(url: String) {
+        savedSites.removeAll { it.url == url }
+        persistSavedSites()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -1052,6 +1378,64 @@ class WebPlayerActivity : ComponentActivity() {
                 transport.webView = tempWebView
                 resultMsg.sendToTarget()
                 return true
+            }
+
+            override fun onJsAlert(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?,
+            ): Boolean {
+                if (isAdBlockEnabled) {
+                    blockedAdsCount++
+                    result?.cancel()
+                    Toast.makeText(this@WebPlayerActivity, getString(R.string.web_player_blocked_dialog), Toast.LENGTH_SHORT).show()
+                    return true
+                }
+                return super.onJsAlert(view, url, message, result)
+            }
+
+            override fun onJsConfirm(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?,
+            ): Boolean {
+                if (isAdBlockEnabled) {
+                    blockedAdsCount++
+                    result?.cancel()
+                    return true
+                }
+                return super.onJsConfirm(view, url, message, result)
+            }
+
+            override fun onJsPrompt(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                defaultValue: String?,
+                result: JsPromptResult?,
+            ): Boolean {
+                if (isAdBlockEnabled) {
+                    blockedAdsCount++
+                    result?.cancel()
+                    return true
+                }
+                return super.onJsPrompt(view, url, message, defaultValue, result)
+            }
+
+            override fun onShowCustomView(view: View?, callback: WebChromeClient.CustomViewCallback?) {
+                if (fullscreenVideoView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                fullscreenVideoView = view
+                fullscreenCallback = callback
+            }
+
+            override fun onHideCustomView() {
+                fullscreenVideoView = null
+                fullscreenCallback = null
             }
         }
 
@@ -1198,7 +1582,7 @@ private fun GlassToolbarButton(
 ) {
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(32.dp)
             .crystalGlass(
                 shape = CircleShape,
                 tintAlpha = 0.36f,
