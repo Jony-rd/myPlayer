@@ -1,6 +1,7 @@
 package one.only.player.feature.player.web
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -95,6 +96,8 @@ class WebPlayerActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_INITIAL_URL = "one.only.player.extra.WEB_INITIAL_URL"
+        private const val ADBLOCK_PREFS_NAME = "web_player_adblock"
+        private const val ADBLOCK_CUSTOM_DOMAINS_KEY = "blocked_domains"
     }
 
     @Inject
@@ -117,6 +120,15 @@ class WebPlayerActivity : ComponentActivity() {
     private var canGoForward by mutableStateOf(false)
     private var showStreamSheet by mutableStateOf(false)
     private var selectedDefaultSubUrl by mutableStateOf<String?>(null)
+    private var pendingRedirectUrl by mutableStateOf<String?>(null)
+    private var initialSafeUrl: String = ""
+    @Volatile
+    private var userInitiatedUrl: String? = null
+    private val sessionAllowedRoots = java.util.Collections.synchronizedSet(hashSetOf<String>())
+    private val customBlockedDomains = java.util.Collections.synchronizedSet(hashSetOf<String>())
+    @Volatile
+    private var lastBlockedToastAtMs: Long = 0L
+    private var lastBackPressAtMs: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -126,6 +138,10 @@ class WebPlayerActivity : ComponentActivity() {
             ?: preferencesRepository.playerPreferences.value.lastWebPlayerUrl
                 .takeIf { it.isNotBlank() }
             ?: PlayerPreferences.DEFAULT_WEB_PLAYER_URL
+        loadCustomBlockedDomains()
+        initialSafeUrl = initialUrl
+        WebAdBlocker.getRootDomain(runCatching { Uri.parse(initialUrl).host }.getOrNull())
+            ?.let(sessionAllowedRoots::add)
         currentUrl = initialUrl
         latestPageUrl = initialUrl
 
@@ -133,12 +149,8 @@ class WebPlayerActivity : ComponentActivity() {
             val focusManager = LocalFocusManager.current
             var addressText by remember(currentUrl) { mutableStateOf(currentUrl) }
 
-            BackHandler(enabled = showStreamSheet || canGoBack) {
-                if (showStreamSheet) {
-                    showStreamSheet = false
-                } else {
-                    activeWebView?.goBack()
-                }
+            BackHandler(enabled = true) {
+                handleSafeBackPress()
             }
 
             Box(
@@ -168,14 +180,35 @@ class WebPlayerActivity : ComponentActivity() {
                                 modifier = Modifier.size(18.dp),
                             )
                         }
+                        val canReturnHome = initialSafeUrl.isNotBlank() &&
+                            WebAdBlocker.isCrossSite(runCatching { Uri.parse(currentUrl) }.getOrNull(), initialSafeUrl)
                         GlassToolbarButton(
-                            onClick = { activeWebView?.goBack() },
-                            enabled = canGoBack,
+                            onClick = {
+                                when {
+                                    activeWebView?.canGoBack() == true -> activeWebView?.goBack()
+                                    canReturnHome -> navigateTo(initialSafeUrl)
+                                }
+                            },
+                            enabled = canGoBack || canReturnHome,
                         ) {
                             MiuixIcon(
                                 imageVector = AppIcons.ArrowBack,
                                 contentDescription = stringResource(R.string.web_player_back),
-                                tint = if (canGoBack) Color.White else Color.White.copy(alpha = 0.35f),
+                                tint = if (canGoBack || canReturnHome) Color.White else Color.White.copy(alpha = 0.35f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        GlassToolbarButton(
+                            onClick = {
+                                if (initialSafeUrl.isNotBlank()) {
+                                    navigateTo(initialSafeUrl)
+                                }
+                            },
+                        ) {
+                            MiuixIcon(
+                                imageVector = AppIcons.HomeLine,
+                                contentDescription = stringResource(R.string.web_player_home),
+                                tint = Color.White,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -550,6 +583,150 @@ class WebPlayerActivity : ComponentActivity() {
                         }
                     }
                 }
+
+                AnimatedVisibility(
+                    visible = pendingRedirectUrl != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                ) {
+                    val destUrl = pendingRedirectUrl.orEmpty()
+                    val destHost = runCatching { Uri.parse(destUrl).host.orEmpty() }.getOrDefault(destUrl)
+                    val destRoot = WebAdBlocker.getRootDomain(destHost) ?: destHost
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .clickable {
+                                blockedAdsCount++
+                                pendingRedirectUrl = null
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .crystalGlass(
+                                    shape = RoundedCornerShape(24.dp),
+                                    tintAlpha = 0.80f,
+                                    highlightAlpha = 0.24f,
+                                    rimTopAlpha = 0.72f,
+                                    rimBottomAlpha = 0.22f,
+                                    borderWidth = 1.25.dp,
+                                    elevation = 18.dp,
+                                )
+                                .clickable(enabled = false) {}
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.web_player_redirect_title),
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = stringResource(R.string.web_player_redirect_message),
+                                color = Color.White.copy(alpha = 0.74f),
+                                fontSize = 12.sp,
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    text = destHost,
+                                    color = Color(0xFFFFD180),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = destUrl,
+                                    color = Color.White.copy(alpha = 0.58f),
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF39D98A).copy(alpha = 0.24f))
+                                        .border(1.dp, Color(0xFF7CF2A5).copy(alpha = 0.75f), RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            blockedAdsCount++
+                                            pendingRedirectUrl = null
+                                        }
+                                        .padding(vertical = 11.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.web_player_block),
+                                        color = Color(0xFF9DF7BD),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            blockedAdsCount++
+                                            addCustomBlockedDomain(destRoot)
+                                            pendingRedirectUrl = null
+                                        }
+                                        .padding(vertical = 11.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.web_player_always_block),
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        val approved = destUrl
+                                        pendingRedirectUrl = null
+                                        sessionAllowedRoots.add(destRoot)
+                                        userInitiatedUrl = approved
+                                        activeWebView?.loadUrl(approved)
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.web_player_allow_once),
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -582,6 +759,10 @@ class WebPlayerActivity : ComponentActivity() {
             trimmed.contains('.') && !trimmed.contains(' ') -> "https://$trimmed"
             else -> "https://www.google.com/search?q=${Uri.encode(trimmed)}"
         }
+        WebAdBlocker.getRootDomain(runCatching { Uri.parse(normalized).host }.getOrNull())
+            ?.let(sessionAllowedRoots::add)
+        userInitiatedUrl = normalized
+        pendingRedirectUrl = null
         detectedStreams.clear()
         detectedSubtitles.clear()
         selectedDefaultSubUrl = null
@@ -590,6 +771,10 @@ class WebPlayerActivity : ComponentActivity() {
 
     private fun saveLastPage(url: String?, title: String?) {
         val safeUrl = url?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
+        val uri = runCatching { Uri.parse(safeUrl) }.getOrNull() ?: return
+        val root = WebAdBlocker.getRootDomain(uri.host) ?: return
+        if (WebAdBlocker.shouldBlock(uri, customBlockedDomains)) return
+        if (root !in sessionAllowedRoots) return
         lifecycleScope.launch {
             preferencesRepository.updatePlayerPreferences { prefs ->
                 prefs.copy(
@@ -693,6 +878,97 @@ class WebPlayerActivity : ComponentActivity() {
         startActivity(playerIntent)
     }
 
+    private fun handleSafeBackPress() {
+        when {
+            pendingRedirectUrl != null -> {
+                blockedAdsCount++
+                pendingRedirectUrl = null
+            }
+            showStreamSheet -> showStreamSheet = false
+            activeWebView?.canGoBack() == true -> activeWebView?.goBack()
+            initialSafeUrl.isNotBlank() &&
+                WebAdBlocker.isCrossSite(runCatching { Uri.parse(currentUrl) }.getOrNull(), initialSafeUrl) -> {
+                navigateTo(initialSafeUrl)
+            }
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressAtMs < 2_000L) {
+                    finish()
+                } else {
+                    lastBackPressAtMs = now
+                    Toast.makeText(
+                        this,
+                        getString(R.string.web_player_back_again_exit),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun handleCrossSiteNavigation(targetUrl: String, isPopup: Boolean): Boolean {
+        val targetUri = runCatching { Uri.parse(targetUrl) }.getOrNull() ?: return true
+        val scheme = targetUri.scheme?.lowercase() ?: return true
+        if (scheme != "http" && scheme != "https") {
+            if (isAdBlockEnabled) blockedAdsCount++
+            return true
+        }
+        val host = targetUri.host?.lowercase()?.trimEnd('.').orEmpty()
+        val targetRoot = WebAdBlocker.getRootDomain(host)
+        val currentHost = latestPageUrl.let { runCatching { Uri.parse(it).host }.getOrNull() }
+
+        // User explicitly typed this URL or already tapped Allow in this session
+        if (userInitiatedUrl == targetUrl) {
+            userInitiatedUrl = null
+            return false
+        }
+        if (isAdBlockEnabled && WebAdBlocker.isBlockedPopupHost(targetUri, currentHost, customBlockedDomains)) {
+            blockedAdsCount++
+            showBlockedToast(host)
+            return true
+        }
+        if (targetRoot != null && targetRoot in sessionAllowedRoots && !isPopup) {
+            return false
+        }
+        // Always ask the user before letting ANY popup / new tab / cross-site redirect take over!
+        if (isPopup || WebAdBlocker.isCrossSite(targetUri, latestPageUrl)) {
+            if (targetRoot != null && targetRoot in sessionAllowedRoots && isPopup) {
+                return false
+            }
+            pendingRedirectUrl = targetUrl
+            return true
+        }
+        return false
+    }
+
+    private fun showBlockedToast(host: String) {
+        val now = System.currentTimeMillis()
+        if (host.isBlank() || now - lastBlockedToastAtMs < 1_800L) return
+        lastBlockedToastAtMs = now
+        runOnUiThread {
+            Toast.makeText(
+                this,
+                getString(R.string.web_player_blocked_popup, host),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    private fun loadCustomBlockedDomains() {
+        val prefs = getSharedPreferences(ADBLOCK_PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getStringSet(ADBLOCK_CUSTOM_DOMAINS_KEY, emptySet()).orEmpty()
+        customBlockedDomains.clear()
+        customBlockedDomains.addAll(saved)
+    }
+
+    private fun addCustomBlockedDomain(domain: String) {
+        val normalized = domain.trim().lowercase().trimEnd('.')
+        if (normalized.isEmpty()) return
+        customBlockedDomains.add(normalized)
+        val prefs = getSharedPreferences(ADBLOCK_PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putStringSet(ADBLOCK_CUSTOM_DOMAINS_KEY, HashSet(customBlockedDomains)).apply()
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(
         context: android.content.Context,
@@ -747,8 +1023,35 @@ class WebPlayerActivity : ComponentActivity() {
                 isUserGesture: Boolean,
                 resultMsg: Message?,
             ): Boolean {
-                if (isAdBlockEnabled) blockedAdsCount++
-                return false
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: run {
+                    if (isAdBlockEnabled) blockedAdsCount++
+                    return false
+                }
+                val tempWebView = WebView(context)
+                tempWebView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        popupView: WebView?,
+                        request: WebResourceRequest?,
+                    ): Boolean {
+                        val url = request?.url?.toString()
+                        if (!url.isNullOrBlank()) {
+                            runOnUiThread { handleCrossSiteNavigation(url, isPopup = true) }
+                        }
+                        popupView?.post { runCatching { popupView.destroy() } }
+                        return true
+                    }
+
+                    override fun onPageStarted(popupView: WebView?, url: String?, favicon: Bitmap?) {
+                        if (!url.isNullOrBlank() && url != "about:blank") {
+                            runOnUiThread { handleCrossSiteNavigation(url, isPopup = true) }
+                        }
+                        popupView?.stopLoading()
+                        popupView?.post { runCatching { popupView.destroy() } }
+                    }
+                }
+                transport.webView = tempWebView
+                resultMsg.sendToTarget()
+                return true
             }
         }
 
@@ -763,8 +1066,12 @@ class WebPlayerActivity : ComponentActivity() {
                     if (isAdBlockEnabled) blockedAdsCount++
                     return true
                 }
+                // Only guard top-level page redirects; allow normal embedded video iframes
+                if (request.isForMainFrame) {
+                    return handleCrossSiteNavigation(targetUri.toString(), isPopup = false)
+                }
                 val currentHost = view?.url?.let { runCatching { Uri.parse(it).host }.getOrNull() }
-                if (isAdBlockEnabled && WebAdBlocker.isBlockedPopupHost(targetUri, currentHost)) {
+                if (isAdBlockEnabled && WebAdBlocker.isBlockedPopupHost(targetUri, currentHost, customBlockedDomains)) {
                     blockedAdsCount++
                     return true
                 }
@@ -776,7 +1083,7 @@ class WebPlayerActivity : ComponentActivity() {
                 request: WebResourceRequest?,
             ): WebResourceResponse? {
                 val uri = request?.url ?: return null
-                if (latestAdBlockEnabled && WebAdBlocker.shouldBlock(uri)) {
+                if (latestAdBlockEnabled && WebAdBlocker.shouldBlock(uri, customBlockedDomains)) {
                     runOnUiThread { blockedAdsCount++ }
                     return WebAdBlocker.emptyResponse()
                 }
@@ -872,6 +1179,13 @@ class WebPlayerActivity : ComponentActivity() {
                 label = label.orEmpty(),
                 srclang = srclang.orEmpty(),
             )
+        }
+        @JavascriptInterface
+        fun onNewWindowRequest(url: String?) {
+            if (url.isNullOrBlank()) return
+            runOnUiThread {
+                handleCrossSiteNavigation(url, isPopup = true)
+            }
         }
     }
 }
@@ -985,6 +1299,17 @@ private const val PASSIVE_OBSERVER_JS = """
                 } catch (e) {}
             });
             return origOpen.apply(this, arguments);
+        };
+    } catch (e) {}
+
+    try {
+        window.open = function(url) {
+            try {
+                if (url && typeof url === 'string' && url !== 'about:blank') {
+                    window.MyPlayerBridge.onNewWindowRequest(absUrl(url));
+                }
+            } catch (e) {}
+            return null;
         };
     } catch (e) {}
 

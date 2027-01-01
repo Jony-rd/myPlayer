@@ -727,4 +727,12 @@
     <string name="web_player_go">Go</string>
     <string name="web_player_auto_quality">Auto (Master stream)</string>
     <string name="web_player_subtitle_default_hint">Tap a subtitle to select it by default</string>
+    <string name="web_player_home">Home</string>
+    <string name="web_player_redirect_title">Open another website?</string>
+    <string name="web_player_redirect_message">This page tried to leave the current site and open:</string>
+    <string name="web_player_block">Block</string>
+    <string name="web_player_always_block">Always block site</string>
+    <string name="web_player_allow_once">Allow</string>
+    <string name="web_player_blocked_popup">Blocked: %1$s</string>
+    <string name="web_player_back_again_exit">Press Back again to close browser</string>
 </resources>

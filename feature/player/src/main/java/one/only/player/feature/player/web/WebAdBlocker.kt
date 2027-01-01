@@ -142,6 +142,31 @@ internal object WebAdBlocker {
         "/prebid",
         "ad_block",
         "banner_ad",
+        "/sweepstakes",
+        "/claim-prize",
+        "/lucky-winner",
+        "/verify-phone",
+        "/enter-number",
+        "/captcha-verify",
+        "/human-verify",
+        "/go.php?",
+        "/out.php?",
+        "/click.php?",
+        "/redirect.php?",
+    )
+
+    private val suspiciousRedirectTlds = setOf(
+        ".xyz", ".click", ".cfd", ".rest", ".hair", ".quest",
+        ".top", ".vip", ".icu", ".buzz", ".bid", ".gq", ".tk",
+        ".ml", ".cf", ".ga", ".loan", ".win", ".monster",
+        ".boats", ".sbs", ".shop", ".cam", ".cyou", ".lat",
+        ".bond", ".beauty",
+    )
+
+    private val multiPartTlds = setOf(
+        "co.uk", "org.uk", "ac.uk", "com.au", "net.au",
+        "com.br", "com.mx", "co.jp", "co.in", "co.nz",
+        "com.tr", "co.za", "com.sg", "com.ph", "com.ar",
     )
 
     private val mediaSafeExtensions = listOf(
@@ -156,39 +181,62 @@ internal object WebAdBlocker {
         ".m4s",
     )
 
-    fun shouldBlock(uri: Uri?): Boolean {
+    fun shouldBlock(uri: Uri?, customBlockedDomains: Set<String> = emptySet()): Boolean {
         val target = uri ?: return false
         val scheme = target.scheme?.lowercase() ?: return false
         if (scheme != "http" && scheme != "https") return false
         val host = target.host?.lowercase()?.trimEnd('.') ?: return false
         val urlLower = target.toString().lowercase()
+        val qIdx = urlLower.indexOf('?')
+        val pathPart = if (qIdx >= 0) urlLower.substring(0, qIdx) else urlLower
 
-        val isMediaFile = mediaSafeExtensions.any { ext ->
-            val qIdx = urlLower.indexOf('?')
-            val pathPart = if (qIdx >= 0) urlLower.substring(0, qIdx) else urlLower
-            pathPart.endsWith(ext)
-        }
+        val isMediaFile = mediaSafeExtensions.any { pathPart.endsWith(it) }
 
-        if (isBlockedHost(host)) return true
+        if (isBlockedHost(host) || isInDomainSet(host, customBlockedDomains)) return true
         if (isMediaFile) return false
         if (blockedPathPatterns.any { urlLower.contains(it) }) return true
         return false
     }
 
-    fun isBlockedPopupHost(targetUri: Uri?, currentHost: String?): Boolean {
+    fun isBlockedPopupHost(
+        targetUri: Uri?,
+        currentHost: String?,
+        customBlockedDomains: Set<String> = emptySet(),
+    ): Boolean {
         val target = targetUri ?: return true
         val scheme = target.scheme?.lowercase() ?: return true
         if (scheme != "http" && scheme != "https") return true
-        if (shouldBlock(target)) return true
-        val host = target.host?.lowercase() ?: return true
-        if (currentHost != null && host != currentHost.lowercase()) {
-            if (host.endsWith(".xyz") || host.endsWith(".click") || host.endsWith(".cfd") ||
-                host.endsWith(".rest") || host.endsWith(".hair") || host.endsWith(".quest")
-            ) {
+        if (shouldBlock(target, customBlockedDomains)) return true
+        val host = target.host?.lowercase()?.trimEnd('.') ?: return true
+        val targetRoot = getRootDomain(host)
+        val currentRoot = getRootDomain(currentHost)
+        if (currentRoot != null && targetRoot != null && targetRoot != currentRoot) {
+            if (suspiciousRedirectTlds.any { host.endsWith(it) }) {
                 return true
             }
         }
         return false
+    }
+
+    fun isCrossSite(targetUri: Uri?, currentUrl: String?): Boolean {
+        val targetHost = targetUri?.host?.lowercase()?.trimEnd('.') ?: return false
+        val currentHost = currentUrl?.let { runCatching { Uri.parse(it).host }.getOrNull() }
+            ?.lowercase()?.trimEnd('.') ?: return false
+        val targetRoot = getRootDomain(targetHost) ?: return false
+        val currentRoot = getRootDomain(currentHost) ?: return false
+        return targetRoot != currentRoot
+    }
+
+    fun getRootDomain(rawHost: String?): String? {
+        val host = rawHost?.lowercase()?.trimEnd('.')?.takeIf { it.isNotBlank() } ?: return null
+        val parts = host.split('.')
+        if (parts.size <= 2) return host
+        val lastTwo = "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
+        return if (lastTwo in multiPartTlds && parts.size >= 3) {
+            "${parts[parts.size - 3]}.$lastTwo"
+        } else {
+            lastTwo
+        }
     }
 
     fun emptyResponse(): WebResourceResponse = WebResourceResponse(
@@ -197,10 +245,13 @@ internal object WebAdBlocker {
         ByteArrayInputStream(ByteArray(0)),
     )
 
-    private fun isBlockedHost(host: String): Boolean {
+    private fun isBlockedHost(host: String): Boolean = isInDomainSet(host, blockedDomains)
+
+    private fun isInDomainSet(host: String, domains: Set<String>): Boolean {
+        if (domains.isEmpty()) return false
         var candidate = host
         while (candidate.contains('.')) {
-            if (candidate in blockedDomains) return true
+            if (candidate in domains) return true
             val dot = candidate.indexOf('.')
             if (dot < 0 || dot + 1 >= candidate.length) break
             candidate = candidate.substring(dot + 1)
