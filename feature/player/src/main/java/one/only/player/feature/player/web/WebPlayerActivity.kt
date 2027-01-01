@@ -1,15 +1,27 @@
 package one.only.player.feature.player.web
 
 import android.annotation.SuppressLint
+import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Message
+import android.text.InputType
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
+import android.view.Window
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
@@ -21,94 +33,45 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
+import java.util.Collections
 import javax.inject.Inject
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 import one.only.player.core.data.repository.PreferencesRepository
 import one.only.player.core.model.PlayerPreferences
-import one.only.player.core.ui.R
-import one.only.player.core.ui.designsystem.AppIcons
-import one.only.player.core.ui.designsystem.crystalGlass
 import one.only.player.feature.player.PlayerActivity
 import one.only.player.feature.player.utils.PlayerApi
-import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import org.json.JSONArray
+import org.json.JSONObject
 
-/**
- * Normal real WebView browser wrapped in crystal-glass controls:
- * - Zero scraping / zero spam requests: looks identical to browsing in mobile Chrome.
- * - Fast built-in domain + popup AdBlock shield (toggleable).
- * - Passively captures HLS/DASH/MP4 video qualities + ALL English/CC/SDH `.vtt`/`.srt` subtitles.
- * - Hands streams, cookies, headers, and English subtitles straight into PlayerActivity.
- */
 private data class SavedWebSite(
     val title: String,
     val url: String,
 )
 
+/**
+ * Simple, rock-solid native Android WebView browser:
+ * - Pure native LinearLayout + WebView hierarchy (guaranteed visible toolbar on every device).
+ * - Powered by 172k+ cached open-source ad, pop-up & scam domains (HaGeZi + OISD Small).
+ * - Clean 1DM+-style bottom banner ("Open site.com? [Open] [X]") for non-ad new tabs/redirects.
+ * - Passively detects HLS/DASH/MP4 qualities & ALL English/CC/SDH subtitles with zero extra requests.
+ * - Built-in Saved Sites bookmarks & smart last-visited site recall.
+ */
 @AndroidEntryPoint
-class WebPlayerActivity : ComponentActivity() {
+class WebPlayerActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_INITIAL_URL = "one.only.player.extra.WEB_INITIAL_URL"
@@ -121,1291 +84,458 @@ class WebPlayerActivity : ComponentActivity() {
     @Inject
     lateinit var preferencesRepository: PreferencesRepository
 
-    private var activeWebView: WebView? = null
-    private val detectedStreams = mutableStateListOf<DetectedWebStream>()
-    private val detectedSubtitles = mutableStateListOf<DetectedWebSubtitle>()
-    private var currentUrl by mutableStateOf("")
+    private lateinit var rootContainer: LinearLayout
+    private lateinit var toolbar: LinearLayout
+    private lateinit var backButton: TextView
+    private lateinit var addressInput: EditText
+    private lateinit var bookmarkButton: TextView
+    private lateinit var adBlockBadge: TextView
+    private lateinit var progressBar: ProgressBar
+    private lateinit var webContainer: FrameLayout
+    private lateinit var webView: WebView
+    private lateinit var playPill: LinearLayout
+    private lateinit var playSubtitleText: TextView
+    private lateinit var tabPromptBanner: LinearLayout
+    private lateinit var tabPromptText: TextView
+    private lateinit var errorCard: LinearLayout
+    private lateinit var errorTextView: TextView
+    private lateinit var fullscreenContainer: FrameLayout
+
+    private val detectedStreams = Collections.synchronizedList(mutableListOf<DetectedWebStream>())
+    private val detectedSubtitles = Collections.synchronizedList(mutableListOf<DetectedWebSubtitle>())
+    private val savedSites = mutableListOf<SavedWebSite>()
+    private val sessionAllowedRoots = Collections.synchronizedSet(hashSetOf<String>())
+    private val customBlockedDomains = Collections.synchronizedSet(hashSetOf<String>())
+
     @Volatile
-    private var latestPageUrl: String = ""
-    private var currentPageTitle by mutableStateOf("")
-    private var lastUserAgent by mutableStateOf("")
-    private var blockedAdsCount by mutableIntStateOf(0)
-    private var isAdBlockEnabled by mutableStateOf(true)
+    private var currentUrl: String = ""
     @Volatile
-    private var latestAdBlockEnabled: Boolean = true
-    private var pageProgress by mutableIntStateOf(0)
-    private var pageLoadError by mutableStateOf<String?>(null)
-    private var canGoBack by mutableStateOf(false)
-    private var canGoForward by mutableStateOf(false)
-    private var showStreamSheet by mutableStateOf(false)
-    private var showBookmarksSheet by mutableStateOf(false)
-    private val savedSites = mutableStateListOf<SavedWebSite>()
-    private val customBlockedList = mutableStateListOf<String>()
-    private var fullscreenVideoView by mutableStateOf<View?>(null)
-    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
-    private var selectedDefaultSubUrl by mutableStateOf<String?>(null)
-    private var pendingRedirectUrl by mutableStateOf<String?>(null)
-    private var initialSafeUrl: String = ""
+    private var currentPageTitle: String = ""
+    @Volatile
+    private var lastUserAgent: String = ""
+    @Volatile
+    private var isAdBlockEnabled: Boolean = true
     @Volatile
     private var userInitiatedUrl: String? = null
-    private val sessionAllowedRoots = java.util.Collections.synchronizedSet(hashSetOf<String>())
-    private val customBlockedDomains = java.util.Collections.synchronizedSet(hashSetOf<String>())
     @Volatile
     private var lastBlockedToastAtMs: Long = 0L
+
+    private var initialSafeUrl: String = ""
+    private var blockedAdsCount: Int = 0
+    private var selectedDefaultSubUrl: String? = null
+    private var pendingTabUrl: String? = null
     private var lastBackPressAtMs: Long = 0L
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var activeDialog: Dialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        val initialUrl = intent.getStringExtra(EXTRA_INITIAL_URL)
+
+        loadCustomBlockedDomains()
+        loadSavedSites()
+
+        val rawInitial = intent.getStringExtra(EXTRA_INITIAL_URL)
             ?.takeIf { it.isNotBlank() }
             ?: preferencesRepository.playerPreferences.value.lastWebPlayerUrl
                 .takeIf { it.isNotBlank() }
             ?: PlayerPreferences.DEFAULT_WEB_PLAYER_URL
-        loadCustomBlockedDomains()
-        loadSavedSites()
-        val safeInitialUrl = if (
-            WebAdBlocker.shouldBlock(runCatching { Uri.parse(initialUrl) }.getOrNull(), customBlockedDomains) ||
-            WebAdBlocker.looksLikeAdRedirectUrl(initialUrl)
+
+        val safeInitial = if (
+            WebAdBlocker.shouldBlock(runCatching { Uri.parse(rawInitial) }.getOrNull(), customBlockedDomains) ||
+            WebAdBlocker.looksLikeAdRedirectUrl(rawInitial)
         ) {
             PlayerPreferences.DEFAULT_WEB_PLAYER_URL
         } else {
-            initialUrl
+            rawInitial
         }
-        initialSafeUrl = safeInitialUrl
-        WebAdBlocker.getRootDomain(runCatching { Uri.parse(safeInitialUrl).host }.getOrNull())
+
+        initialSafeUrl = safeInitial
+        currentUrl = safeInitial
+        WebAdBlocker.getRootDomain(runCatching { Uri.parse(safeInitial).host }.getOrNull())
             ?.let(sessionAllowedRoots::add)
-        currentUrl = safeInitialUrl
-        latestPageUrl = safeInitialUrl
-        if (safeInitialUrl != initialUrl) {
-            saveLastPage(safeInitialUrl, null)
+        if (safeInitial != rawInitial) {
+            saveLastPage(safeInitial, null)
         }
 
-        setContent {
-            val focusManager = LocalFocusManager.current
-            var addressText by remember(currentUrl) { mutableStateOf(currentUrl) }
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.parseColor("#181820")
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.parseColor("#121218")
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
 
-            BackHandler(enabled = true) {
+        buildUi()
+        setContentView(rootContainer)
+        configureInsets()
+        configureWebView(safeInitial)
+
+        WebAdBlocker.ensureInitialized(this) { _ ->
+            runOnUiThread { updateAdBlockBadge() }
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
                 handleSafeBackPress()
             }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF121218)),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .navigationBarsPadding()
-                        .imePadding(),
-                ) {
-                    // Solid elevated toolbar (zIndex + shadow guarantees it always draws above WebView on HyperOS/Android)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .zIndex(20f)
-                            .shadow(elevation = 8.dp)
-                            .background(Color(0xFF181820))
-                            .statusBarsPadding()
-                            .padding(horizontal = 6.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        val canReturnHome = initialSafeUrl.isNotBlank() &&
-                            WebAdBlocker.isCrossSite(runCatching { Uri.parse(currentUrl) }.getOrNull(), initialSafeUrl)
-                        GlassToolbarButton(
-                            onClick = {
-                                when {
-                                    activeWebView?.canGoBack() == true -> activeWebView?.goBack()
-                                    canReturnHome -> navigateTo(initialSafeUrl)
-                                }
-                            },
-                            enabled = canGoBack || canReturnHome,
-                        ) {
-                            MiuixIcon(
-                                imageVector = AppIcons.ArrowBack,
-                                contentDescription = stringResource(R.string.web_player_back),
-                                tint = if (canGoBack || canReturnHome) Color.White else Color.White.copy(alpha = 0.35f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        val isCurrentSaved = savedSites.any { it.url == currentUrl }
-                        GlassToolbarButton(
-                            onClick = { showBookmarksSheet = true },
-                        ) {
-                            MiuixIcon(
-                                imageVector = if (isCurrentSaved) AppIcons.FavoritesFilled else AppIcons.Bookmark,
-                                contentDescription = stringResource(R.string.web_player_saved_sites),
-                                tint = if (isCurrentSaved) Color(0xFFFFD180) else Color.White,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(34.dp)
-                                .clip(RoundedCornerShape(17.dp))
-                                .background(Color(0xFF282834))
-                                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(17.dp))
-                                .padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            BasicTextField(
-                                value = addressText,
-                                onValueChange = { addressText = it },
-                                singleLine = true,
-                                textStyle = TextStyle(
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                ),
-                                cursorBrush = SolidColor(Color.White),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                                keyboardActions = KeyboardActions(
-                                    onGo = {
-                                        focusManager.clearFocus()
-                                        navigateTo(addressText)
-                                    },
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                                decorationBox = { innerTextField ->
-                                    if (addressText.isEmpty()) {
-                                        Text(
-                                            text = stringResource(R.string.web_player_url_hint),
-                                            color = Color.White.copy(alpha = 0.5f),
-                                            fontSize = 12.sp,
-                                        )
-                                    }
-                                    innerTextField()
-                                },
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .height(32.dp)
-                                .crystalGlass(
-                                    shape = CircleShape,
-                                    tintAlpha = if (isAdBlockEnabled) 0.42f else 0.25f,
-                                    highlightAlpha = if (isAdBlockEnabled) 0.24f else 0.10f,
-                                    rimTopAlpha = if (isAdBlockEnabled) 0.72f else 0.30f,
-                                    rimBottomAlpha = 0.18f,
-                                    elevation = 4.dp,
-                                )
-                                .clickable {
-                                    val next = !isAdBlockEnabled
-                                    isAdBlockEnabled = next
-                                    latestAdBlockEnabled = next
-                                }
-                                .padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            MiuixIcon(
-                                imageVector = if (isAdBlockEnabled) AppIcons.Lock else AppIcons.Unlock,
-                                contentDescription = if (isAdBlockEnabled) {
-                                    stringResource(R.string.web_player_adblock_on)
-                                } else {
-                                    stringResource(R.string.web_player_adblock_off)
-                                },
-                                tint = if (isAdBlockEnabled) Color(0xFF7CF2A5) else Color.White.copy(alpha = 0.5f),
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = if (isAdBlockEnabled) "$blockedAdsCount" else "OFF",
-                                color = if (isAdBlockEnabled) Color(0xFF7CF2A5) else Color.White.copy(alpha = 0.6f),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        GlassToolbarButton(
-                            onClick = { activeWebView?.reload() },
-                        ) {
-                            MiuixIcon(
-                                imageVector = AppIcons.Replay,
-                                contentDescription = stringResource(R.string.web_player_refresh),
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        GlassToolbarButton(
-                            onClick = { finish() },
-                        ) {
-                            MiuixIcon(
-                                imageVector = AppIcons.Close,
-                                contentDescription = stringResource(R.string.web_player_close),
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-
-                    if (pageProgress in 1..99) {
-                        LinearProgressIndicator(
-                            progress = { pageProgress / 100f },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.dp),
-                            color = Color.White.copy(alpha = 0.85f),
-                            trackColor = Color.Transparent,
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .clipToBounds()
-                            .zIndex(0f),
-                    ) {
-                        AndroidView(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clipToBounds(),
-                            factory = { ctx ->
-                                val wv = createConfiguredWebView(ctx, safeInitialUrl).also {
-                                    activeWebView = it
-                                }
-                                FrameLayout(ctx).apply {
-                                    clipChildren = true
-                                    clipToPadding = true
-                                    setBackgroundColor(android.graphics.Color.parseColor("#121218"))
-                                    addView(
-                                        wv,
-                                        FrameLayout.LayoutParams(
-                                            FrameLayout.LayoutParams.MATCH_PARENT,
-                                            FrameLayout.LayoutParams.MATCH_PARENT,
-                                        ),
-                                    )
-                                }
-                            },
-                        )
-
-                        pageLoadError?.let { errText ->
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(horizontal = 24.dp)
-                                    .zIndex(12f)
-                                    .crystalGlass(
-                                        shape = RoundedCornerShape(20.dp),
-                                        tintAlpha = 0.78f,
-                                        highlightAlpha = 0.22f,
-                                        elevation = 10.dp,
-                                    )
-                                    .padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    text = errText,
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color.White.copy(alpha = 0.14f))
-                                            .clickable {
-                                                pageLoadError = null
-                                                activeWebView?.reload()
-                                            }
-                                            .padding(horizontal = 16.dp, vertical = 9.dp),
-                                    ) {
-                                        Text(text = stringResource(R.string.web_player_refresh), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFF39D98A).copy(alpha = 0.25f))
-                                            .clickable {
-                                                pageLoadError = null
-                                                navigateTo(PlayerPreferences.DEFAULT_WEB_PLAYER_URL)
-                                            }
-                                            .padding(horizontal = 16.dp, vertical = 9.dp),
-                                    ) {
-                                        Text(text = "fli.cx", color = Color(0xFF9DF7BD), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                        }
-
-                        val streamCount = detectedStreams.size
-                        val subCount = detectedSubtitles.size
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .zIndex(15f)
-                                .padding(end = 16.dp, bottom = 18.dp)
-                                .crystalGlass(
-                                    shape = CircleShape,
-                                    tintAlpha = if (streamCount > 0) 0.55f else 0.34f,
-                                    highlightAlpha = if (streamCount > 0) 0.32f else 0.16f,
-                                    rimTopAlpha = if (streamCount > 0) 0.82f else 0.45f,
-                                    rimBottomAlpha = 0.22f,
-                                    borderWidth = 1.25.dp,
-                                    elevation = 12.dp,
-                                )
-                                .clickable {
-                                    if (streamCount == 0) {
-                                        Toast.makeText(
-                                            this@WebPlayerActivity,
-                                            getString(R.string.web_player_no_stream_yet),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    } else {
-                                        showStreamSheet = true
-                                    }
-                                }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (streamCount > 0) Color(0xFF39D98A).copy(alpha = 0.28f)
-                                        else Color.White.copy(alpha = 0.12f),
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (streamCount > 0) Color(0xFF7CF2A5).copy(alpha = 0.72f)
-                                        else Color.White.copy(alpha = 0.32f),
-                                        CircleShape,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                MiuixIcon(
-                                    imageVector = AppIcons.Play,
-                                    contentDescription = stringResource(R.string.web_player_play_in_player),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = stringResource(R.string.web_player_play_in_player),
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = when {
-                                        streamCount == 0 -> "Waiting..."
-                                        subCount > 0 -> "${streamCount}Q · ${subCount} EN"
-                                        else -> "${streamCount}Q"
-                                    },
-                                    color = if (streamCount > 0) Color(0xFF9DF7BD) else Color.White.copy(alpha = 0.55f),
-                                    fontSize = 10.sp,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                AnimatedVisibility(
-                    modifier = Modifier.zIndex(50f),
-                    visible = showStreamSheet,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.58f))
-                            .clickable { showStreamSheet = false },
-                        contentAlignment = Alignment.BottomCenter,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 22.dp)
-                                .crystalGlass(
-                                    shape = RoundedCornerShape(24.dp),
-                                    tintAlpha = 0.78f,
-                                    highlightAlpha = 0.22f,
-                                    rimTopAlpha = 0.68f,
-                                    rimBottomAlpha = 0.20f,
-                                    borderWidth = 1.25.dp,
-                                    elevation = 16.dp,
-                                )
-                                .clickable(enabled = false) {}
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.web_player_streams_title),
-                                    color = Color.White,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.12f))
-                                        .clickable { showStreamSheet = false },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    MiuixIcon(
-                                        imageVector = AppIcons.Close,
-                                        contentDescription = stringResource(R.string.web_player_close),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-
-                            if (detectedSubtitles.isNotEmpty()) {
-                                Text(
-                                    text = stringResource(
-                                        R.string.web_player_english_subs_count,
-                                        detectedSubtitles.size,
-                                    ),
-                                    color = Color(0xFF9DF7BD),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Text(
-                                    text = stringResource(R.string.web_player_subtitle_default_hint),
-                                    color = Color.White.copy(alpha = 0.6f),
-                                    fontSize = 11.sp,
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(max = 120.dp)
-                                        .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    detectedSubtitles.forEach { sub ->
-                                        val isDefault = (selectedDefaultSubUrl ?: detectedSubtitles.first().url) == sub.url
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(
-                                                    if (isDefault) Color.White.copy(alpha = 0.18f)
-                                                    else Color.White.copy(alpha = 0.06f),
-                                                )
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = if (isDefault) Color(0xFF7CF2A5).copy(alpha = 0.7f)
-                                                    else Color.White.copy(alpha = 0.14f),
-                                                    shape = RoundedCornerShape(12.dp),
-                                                )
-                                                .clickable { selectedDefaultSubUrl = sub.url }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                        ) {
-                                            Text(
-                                                text = sub.displayLabel,
-                                                color = Color.White,
-                                                fontSize = 13.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            if (isDefault) {
-                                                MiuixIcon(
-                                                    imageVector = AppIcons.Check,
-                                                    contentDescription = null,
-                                                    tint = Color(0xFF7CF2A5),
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                Text(
-                                    text = stringResource(R.string.web_player_no_subs),
-                                    color = Color.White.copy(alpha = 0.58f),
-                                    fontSize = 12.sp,
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(2.dp))
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 240.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                detectedStreams.forEach { stream ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .crystalGlass(
-                                                shape = RoundedCornerShape(14.dp),
-                                                tintAlpha = 0.36f,
-                                                highlightAlpha = 0.18f,
-                                                rimTopAlpha = 0.58f,
-                                                rimBottomAlpha = 0.18f,
-                                                elevation = 4.dp,
-                                            )
-                                            .clickable {
-                                                showStreamSheet = false
-                                                launchInPlayer(stream)
-                                            }
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = stream.qualityLabel,
-                                                color = Color.White,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                            Text(
-                                                text = Uri.parse(stream.url).host.orEmpty(),
-                                                color = Color.White.copy(alpha = 0.55f),
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        MiuixIcon(
-                                            imageVector = AppIcons.Play,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                AnimatedVisibility(
-                    modifier = Modifier.zIndex(60f),
-                    visible = pendingRedirectUrl != null,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                ) {
-                    val destUrl = pendingRedirectUrl.orEmpty()
-                    val destHost = runCatching { Uri.parse(destUrl).host.orEmpty() }.getOrDefault(destUrl)
-                    val destRoot = WebAdBlocker.getRootDomain(destHost) ?: destHost
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.62f))
-                            .clickable {
-                                blockedAdsCount++
-                                pendingRedirectUrl = null
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp)
-                                .crystalGlass(
-                                    shape = RoundedCornerShape(24.dp),
-                                    tintAlpha = 0.80f,
-                                    highlightAlpha = 0.24f,
-                                    rimTopAlpha = 0.72f,
-                                    rimBottomAlpha = 0.22f,
-                                    borderWidth = 1.25.dp,
-                                    elevation = 18.dp,
-                                )
-                                .clickable(enabled = false) {}
-                                .padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.web_player_redirect_title),
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = stringResource(R.string.web_player_redirect_message),
-                                color = Color.White.copy(alpha = 0.74f),
-                                fontSize = 12.sp,
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Text(
-                                    text = destHost,
-                                    color = Color(0xFFFFD180),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = destUrl,
-                                    color = Color.White.copy(alpha = 0.58f),
-                                    fontSize = 11.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFF39D98A).copy(alpha = 0.24f))
-                                        .border(1.dp, Color(0xFF7CF2A5).copy(alpha = 0.75f), RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            blockedAdsCount++
-                                            pendingRedirectUrl = null
-                                        }
-                                        .padding(vertical = 11.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.web_player_block),
-                                        color = Color(0xFF9DF7BD),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color.White.copy(alpha = 0.10f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            blockedAdsCount++
-                                            addCustomBlockedDomain(destRoot)
-                                            pendingRedirectUrl = null
-                                        }
-                                        .padding(vertical = 11.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.web_player_always_block),
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        val approved = destUrl
-                                        pendingRedirectUrl = null
-                                        sessionAllowedRoots.add(destRoot)
-                                        userInitiatedUrl = approved
-                                        activeWebView?.loadUrl(approved)
-                                    }
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.web_player_allow_once),
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-                    }
-                }
-                AnimatedVisibility(
-                    modifier = Modifier.zIndex(50f),
-                    visible = showBookmarksSheet,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.58f))
-                            .clickable { showBookmarksSheet = false },
-                        contentAlignment = Alignment.BottomCenter,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 22.dp)
-                                .crystalGlass(
-                                    shape = RoundedCornerShape(24.dp),
-                                    tintAlpha = 0.80f,
-                                    highlightAlpha = 0.22f,
-                                    rimTopAlpha = 0.68f,
-                                    rimBottomAlpha = 0.20f,
-                                    borderWidth = 1.25.dp,
-                                    elevation = 16.dp,
-                                )
-                                .clickable(enabled = false) {}
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.web_player_saved_sites),
-                                    color = Color.White,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.12f))
-                                        .clickable { showBookmarksSheet = false },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    MiuixIcon(
-                                        imageVector = AppIcons.Close,
-                                        contentDescription = stringResource(R.string.web_player_close),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-
-                            val isSavedNow = savedSites.any { it.url == currentUrl }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            if (isSavedNow) Color(0xFFFFD180).copy(alpha = 0.18f)
-                                            else Color(0xFF39D98A).copy(alpha = 0.22f),
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (isSavedNow) Color(0xFFFFD180).copy(alpha = 0.65f)
-                                            else Color(0xFF7CF2A5).copy(alpha = 0.65f),
-                                            RoundedCornerShape(14.dp),
-                                        )
-                                        .clickable {
-                                            toggleSaveCurrentSite()
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    MiuixIcon(
-                                        imageVector = if (isSavedNow) AppIcons.FavoritesFilled else AppIcons.Add,
-                                        contentDescription = null,
-                                        tint = if (isSavedNow) Color(0xFFFFD180) else Color(0xFF9DF7BD),
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Text(
-                                        text = if (isSavedNow) {
-                                            stringResource(R.string.web_player_already_saved)
-                                        } else {
-                                            stringResource(R.string.web_player_save_current)
-                                        },
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color.White.copy(alpha = 0.10f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            showBookmarksSheet = false
-                                            navigateTo(PlayerPreferences.DEFAULT_WEB_PLAYER_URL)
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    MiuixIcon(
-                                        imageVector = AppIcons.HomeLine,
-                                        contentDescription = stringResource(R.string.web_player_home),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                    Text(
-                                        text = "fli.cx",
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                }
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 260.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                if (savedSites.isEmpty()) {
-                                    Text(
-                                        text = stringResource(R.string.web_player_no_saved_sites),
-                                        color = Color.White.copy(alpha = 0.58f),
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.padding(vertical = 8.dp),
-                                    )
-                                } else {
-                                    savedSites.forEach { site ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(Color.White.copy(alpha = 0.08f))
-                                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                                                .clickable {
-                                                    showBookmarksSheet = false
-                                                    navigateTo(site.url)
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = site.title,
-                                                    color = Color.White,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = site.url,
-                                                    color = Color.White.copy(alpha = 0.52f),
-                                                    fontSize = 11.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(30.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable { removeSavedSite(site.url) },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                MiuixIcon(
-                                                    imageVector = AppIcons.Delete,
-                                                    contentDescription = stringResource(R.string.web_player_remove),
-                                                    tint = Color.White.copy(alpha = 0.68f),
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (customBlockedList.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.web_player_blocked_sites_title),
-                                        color = Color(0xFFFFD180),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    customBlockedList.forEach { domain ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(Color.White.copy(alpha = 0.05f))
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                        ) {
-                                            Text(
-                                                text = domain,
-                                                color = Color.White.copy(alpha = 0.78f),
-                                                fontSize = 12.sp,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.web_player_unblock),
-                                                color = Color(0xFF9DF7BD),
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.clickable { removeCustomBlockedDomain(domain) },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                fullscreenVideoView?.let { fsView ->
-                    AndroidView(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black),
-                        factory = { fsView },
-                    )
-                }
-            }
-        }
+        })
     }
 
-    override fun onPause() {
-        super.onPause()
-        activeWebView?.onPause()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        activeWebView?.onResume()
-    }
-
-    override fun onDestroy() {
-        activeWebView?.let { wv ->
-            (wv.parent as? ViewGroup)?.removeView(wv)
-            wv.stopLoading()
-            wv.destroy()
-        }
-        activeWebView = null
-        super.onDestroy()
-    }
-
-    private fun navigateTo(input: String) {
-        val trimmed = input.trim()
-        if (trimmed.isEmpty()) return
-        val normalized = when {
-            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
-            trimmed.contains('.') && !trimmed.contains(' ') -> "https://$trimmed"
-            else -> "https://www.google.com/search?q=${Uri.encode(trimmed)}"
-        }
-        WebAdBlocker.getRootDomain(runCatching { Uri.parse(normalized).host }.getOrNull())
-            ?.let(sessionAllowedRoots::add)
-        userInitiatedUrl = normalized
-        saveLastPage(normalized, null)
-        pendingRedirectUrl = null
-        pageLoadError = null
-        detectedStreams.clear()
-        detectedSubtitles.clear()
-        selectedDefaultSubUrl = null
-        activeWebView?.loadUrl(normalized)
-    }
-
-    private fun saveLastPage(url: String?, title: String?) {
-        val safeUrl = url?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
-        val uri = runCatching { Uri.parse(safeUrl) }.getOrNull() ?: return
-        val root = WebAdBlocker.getRootDomain(uri.host) ?: return
-        if (WebAdBlocker.shouldBlock(uri, customBlockedDomains)) return
-        if (root !in sessionAllowedRoots) return
-        lifecycleScope.launch {
-            preferencesRepository.updatePlayerPreferences { prefs ->
-                prefs.copy(
-                    lastWebPlayerUrl = safeUrl,
-                    lastWebPlayerTitle = title?.takeIf { it.isNotBlank() } ?: prefs.lastWebPlayerTitle,
-                )
-            }
-        }
-    }
-
-    private fun recordDetectedStream(
-        url: String,
-        qualityHint: String = "",
-        referer: String? = null,
-    ) {
-        val origin = referer?.let { ref ->
-            runCatching {
-                val u = Uri.parse(ref)
-                if (u.scheme != null && u.host != null) "${u.scheme}://${u.host}" else null
-            }.getOrNull()
-        }
-        val candidate = WebStreamDetector.classifyStream(
-            url = url,
-            qualityHint = qualityHint,
-            referer = referer,
-            origin = origin,
-        ) ?: return
-        runOnUiThread {
-            if (detectedStreams.none { it.url == candidate.url }) {
-                detectedStreams.add(candidate)
-                detectedStreams.sortByDescending { it.sortScore }
-            }
-        }
-    }
-
-    private fun recordDetectedSubtitle(
-        url: String,
-        label: String = "",
-        srclang: String = "",
-    ) {
-        val candidate = WebStreamDetector.classifySubtitle(
-            url = url,
-            rawLabel = label,
-            srclang = srclang,
-        ) ?: return
-        runOnUiThread {
-            val existingIndex = detectedSubtitles.indexOfFirst { it.url == candidate.url }
-            if (existingIndex >= 0) {
-                val existing = detectedSubtitles[existingIndex]
-                if (existing.rawLabel.isBlank() && candidate.rawLabel.isNotBlank()) {
-                    detectedSubtitles[existingIndex] = candidate
-                }
-            } else {
-                detectedSubtitles.add(candidate)
-                detectedSubtitles.sortBy { it.tier.ordinal }
-                if (selectedDefaultSubUrl == null && candidate.tier != SubtitleMatchTier.POSSIBLE_UNLABELED_ENGLISH) {
-                    selectedDefaultSubUrl = candidate.url
-                }
-            }
-        }
-    }
-
-    private fun launchInPlayer(stream: DetectedWebStream) {
-        val pageUrl = stream.referer?.takeIf { it.startsWith("http") } ?: currentUrl.takeIf { it.startsWith("http") }
-        val origin = stream.origin ?: pageUrl?.let { ref ->
-            runCatching {
-                val u = Uri.parse(ref)
-                if (u.scheme != null && u.host != null) "${u.scheme}://${u.host}" else null
-            }.getOrNull()
-        }
-        val cookies = runCatching {
-            val streamCookie = CookieManager.getInstance().getCookie(stream.url).orEmpty()
-            val pageCookie = pageUrl?.let { CookieManager.getInstance().getCookie(it) }.orEmpty()
-            if (streamCookie.isNotBlank()) streamCookie else pageCookie
-        }.getOrDefault("")
-
-        val headersBundle = Bundle().apply {
-            if (lastUserAgent.isNotBlank()) putString("User-Agent", lastUserAgent)
-            if (!pageUrl.isNullOrBlank()) putString("Referer", pageUrl)
-            if (!origin.isNullOrBlank()) putString("Origin", origin)
-            if (cookies.isNotBlank()) putString("Cookie", cookies)
-        }
-
-        val playerIntent = Intent(this, PlayerActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = Uri.parse(stream.url)
-            putExtra(
-                PlayerApi.API_TITLE,
-                currentPageTitle.takeIf { it.isNotBlank() } ?: stream.qualityLabel,
+    private fun buildUi() {
+        rootContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#121218"))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            putExtra("headers", headersBundle)
-            if (detectedSubtitles.isNotEmpty()) {
-                val subUris = ArrayList<Uri>(detectedSubtitles.map { Uri.parse(it.url) })
-                val subNames = detectedSubtitles.map { it.displayLabel }.toTypedArray()
-                val defaultUrl = selectedDefaultSubUrl ?: detectedSubtitles.first().url
-                putParcelableArrayListExtra(PlayerApi.API_SUBS, subUris)
-                putExtra(PlayerApi.API_SUBS_NAME, subNames)
-                putParcelableArrayListExtra(PlayerApi.API_SUBS_ENABLE, arrayListOf(Uri.parse(defaultUrl)))
+        }
+
+        // Fixed solid top toolbar — physically above WebView, never hidden or overlapped
+        toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#181820"))
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            elevation = dp(6).toFloat()
+        }
+
+        backButton = makeToolbarIconButton("‹", 22f) {
+            when {
+                webView.canGoBack() -> webView.goBack()
+                isAwayFromSafeHome() -> navigateTo(initialSafeUrl)
             }
         }
-        startActivity(playerIntent)
-    }
+        toolbar.addView(backButton, LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+            marginEnd = dp(4)
+        })
 
-    private fun handleSafeBackPress() {
-        when {
-            fullscreenVideoView != null -> {
-                fullscreenCallback?.onCustomViewHidden()
-                fullscreenCallback = null
-                fullscreenVideoView = null
-            }
-            pendingRedirectUrl != null -> {
-                blockedAdsCount++
-                pendingRedirectUrl = null
-            }
-            showBookmarksSheet -> showBookmarksSheet = false
-            showStreamSheet -> showStreamSheet = false
-            activeWebView?.canGoBack() == true -> activeWebView?.goBack()
-            initialSafeUrl.isNotBlank() &&
-                WebAdBlocker.isCrossSite(runCatching { Uri.parse(currentUrl) }.getOrNull(), initialSafeUrl) -> {
-                navigateTo(initialSafeUrl)
-            }
-            else -> {
-                val now = System.currentTimeMillis()
-                if (now - lastBackPressAtMs < 2_000L) {
-                    finish()
+        addressInput = EditText(this).apply {
+            setText(currentUrl)
+            hint = "Search or enter website URL"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#88FFFFFF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = roundRect(
+                fill = Color.parseColor("#2A2A36"),
+                stroke = Color.parseColor("#38FFFFFF"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(17).toFloat(),
+            )
+            setOnEditorActionListener { _, actionId, event ->
+                if (actionId == EditorInfo.IME_ACTION_GO ||
+                    (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+                ) {
+                    hideKeyboard()
+                    clearFocus()
+                    navigateTo(text.toString())
+                    true
                 } else {
-                    lastBackPressAtMs = now
+                    false
+                }
+            }
+        }
+        toolbar.addView(
+            addressInput,
+            LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                marginEnd = dp(4)
+            },
+        )
+
+        bookmarkButton = makeToolbarIconButton("☆", 17f) {
+            showSavedSitesDialog()
+        }
+        toolbar.addView(bookmarkButton, LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+            marginEnd = dp(4)
+        })
+
+        adBlockBadge = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), 0, dp(8), 0)
+            setOnClickListener {
+                isAdBlockEnabled = !isAdBlockEnabled
+                updateAdBlockBadge()
+            }
+            setOnLongClickListener {
+                showSavedSitesDialog()
+                true
+            }
+        }
+        updateAdBlockBadge()
+        toolbar.addView(adBlockBadge, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)).apply {
+            marginEnd = dp(4)
+        })
+
+        val refreshButton = makeToolbarIconButton("↻", 17f) {
+            errorCard.visibility = View.GONE
+            webView.reload()
+        }
+        toolbar.addView(refreshButton, LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+            marginEnd = dp(4)
+        })
+
+        val closeButton = makeToolbarIconButton("✕", 15f) {
+            finish()
+        }
+        toolbar.addView(closeButton, LinearLayout.LayoutParams(dp(34), dp(34)))
+
+        rootContainer.addView(
+            toolbar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+
+        // Subtle 2dp loading progress bar
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#181820"))
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#7CF2A5"))
+        }
+        rootContainer.addView(
+            progressBar,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(2)),
+        )
+
+        // Main web container
+        webContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#121218"))
+            clipChildren = true
+            clipToPadding = true
+        }
+
+        webView = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#121218"))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+        }
+        webContainer.addView(webView)
+
+        // Centered error fallback (only shown if a main page fails to load)
+        errorCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            elevation = dp(8).toFloat()
+            background = roundRect(
+                fill = Color.parseColor("#E61C1C26"),
+                stroke = Color.parseColor("#44FFFFFF"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(18).toFloat(),
+            )
+        }
+        errorTextView = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+        }
+        errorCard.addView(errorTextView)
+        val errBtns = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+        }
+        val retryBtn = makeActionChip("Retry", Color.parseColor("#2AFFFFFF"), Color.WHITE) {
+            errorCard.visibility = View.GONE
+            webView.reload()
+        }
+        val homeBtn = makeActionChip("fli.cx", Color.parseColor("#4039D98A"), Color.parseColor("#9DF7BD")) {
+            errorCard.visibility = View.GONE
+            navigateTo(PlayerPreferences.DEFAULT_WEB_PLAYER_URL)
+        }
+        errBtns.addView(retryBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = dp(8)
+        })
+        errBtns.addView(homeBtn)
+        errorCard.addView(errBtns)
+        webContainer.addView(
+            errorCard,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ).apply {
+                marginStart = dp(24)
+                marginEnd = dp(24)
+            },
+        )
+
+        // Compact 1DM+-style bottom banner for non-ad new tabs / redirects (non-blocking, has X close button!)
+        tabPromptBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+            elevation = dp(10).toFloat()
+            background = roundRect(
+                fill = Color.parseColor("#F01E202A"),
+                stroke = Color.parseColor("#66FFFFFF"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(16).toFloat(),
+            )
+        }
+        tabPromptText = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        tabPromptBanner.addView(tabPromptText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(8)
+        })
+        val openTabBtn = makeActionChip("Open", Color.parseColor("#4D39D98A"), Color.parseColor("#B9FFD0")) {
+            val url = pendingTabUrl
+            dismissTabBanner()
+            if (!url.isNullOrBlank()) {
+                WebAdBlocker.getRootDomain(runCatching { Uri.parse(url).host }.getOrNull())
+                    ?.let(sessionAllowedRoots::add)
+                userInitiatedUrl = url
+                webView.loadUrl(url)
+            }
+        }
+        tabPromptBanner.addView(openTabBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = dp(4)
+        })
+        val dismissBannerBtn = makeToolbarIconButton("✕", 13f) {
+            blockedAdsCount++
+            updateAdBlockBadge()
+            dismissTabBanner()
+        }
+        tabPromptBanner.addView(dismissBannerBtn, LinearLayout.LayoutParams(dp(30), dp(30)))
+
+        webContainer.addView(
+            tabPromptBanner,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM,
+            ).apply {
+                marginStart = dp(12)
+                marginEnd = dp(12)
+                bottomMargin = dp(74)
+            },
+        )
+
+        // Bottom-right crystal-glass Play pill
+        playPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(14), dp(8))
+            elevation = dp(10).toFloat()
+            setOnClickListener {
+                if (detectedStreams.isEmpty()) {
                     Toast.makeText(
-                        this,
-                        getString(R.string.web_player_back_again_exit),
+                        this@WebPlayerActivity,
+                        "Press play on the video first",
                         Toast.LENGTH_SHORT,
                     ).show()
+                } else {
+                    showStreamPickerDialog()
                 }
             }
         }
-    }
-
-    private fun handleCrossSiteNavigation(targetUrl: String, isPopup: Boolean): Boolean {
-        val targetUri = runCatching { Uri.parse(targetUrl) }.getOrNull() ?: return true
-        val scheme = targetUri.scheme?.lowercase() ?: return true
-        if (scheme != "http" && scheme != "https") {
-            if (isAdBlockEnabled) blockedAdsCount++
-            return true
-        }
-        val host = targetUri.host?.lowercase()?.trimEnd('.').orEmpty()
-        val targetRoot = WebAdBlocker.getRootDomain(host)
-        val currentHost = latestPageUrl.let { runCatching { Uri.parse(it).host }.getOrNull() }
-
-        // User explicitly typed this URL or already tapped Allow in this session
-        if (userInitiatedUrl == targetUrl) {
-            userInitiatedUrl = null
-            return false
-        }
-        if (isAdBlockEnabled && WebAdBlocker.isBlockedPopupHost(targetUri, currentHost, customBlockedDomains)) {
-            blockedAdsCount++
-            showBlockedToast(host)
-            return true
-        }
-        if (targetRoot != null && targetRoot in sessionAllowedRoots && !isPopup) {
-            return false
-        }
-        // Always ask the user before letting ANY popup / new tab / cross-site redirect take over!
-        if (isPopup || WebAdBlocker.isCrossSite(targetUri, latestPageUrl)) {
-            if (targetRoot != null && targetRoot in sessionAllowedRoots && isPopup) {
-                return false
-            }
-            pendingRedirectUrl = targetUrl
-            return true
-        }
-        return false
-    }
-
-    private fun showBlockedToast(host: String) {
-        val now = System.currentTimeMillis()
-        if (host.isBlank() || now - lastBlockedToastAtMs < 1_800L) return
-        lastBlockedToastAtMs = now
-        runOnUiThread {
-            Toast.makeText(
-                this,
-                getString(R.string.web_player_blocked_popup, host),
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
-    }
-
-    private fun loadCustomBlockedDomains() {
-        val prefs = getSharedPreferences(ADBLOCK_PREFS_NAME, Context.MODE_PRIVATE)
-        val saved = prefs.getStringSet(ADBLOCK_CUSTOM_DOMAINS_KEY, emptySet()).orEmpty()
-        customBlockedDomains.clear()
-        customBlockedDomains.addAll(saved)
-        customBlockedList.clear()
-        customBlockedList.addAll(saved.sorted())
-    }
-
-    private fun addCustomBlockedDomain(domain: String) {
-        val normalized = domain.trim().lowercase().trimEnd('.')
-        if (normalized.isEmpty()) return
-        customBlockedDomains.add(normalized)
-        if (normalized !in customBlockedList) {
-            customBlockedList.add(normalized)
-            customBlockedList.sort()
-        }
-        val prefs = getSharedPreferences(ADBLOCK_PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putStringSet(ADBLOCK_CUSTOM_DOMAINS_KEY, HashSet(customBlockedDomains)).apply()
-    }
-
-    private fun removeCustomBlockedDomain(domain: String) {
-        customBlockedDomains.remove(domain)
-        customBlockedList.remove(domain)
-        val prefs = getSharedPreferences(ADBLOCK_PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putStringSet(ADBLOCK_CUSTOM_DOMAINS_KEY, HashSet(customBlockedDomains)).apply()
-    }
-
-    private fun loadSavedSites() {
-        val prefs = getSharedPreferences(BOOKMARKS_PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString(BOOKMARKS_LIST_KEY, null).orEmpty()
-        savedSites.clear()
-        if (raw.isBlank()) return
-        runCatching {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val url = obj.optString("url").takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: continue
-                val title = obj.optString("title").ifBlank { Uri.parse(url).host.orEmpty() }
-                savedSites.add(SavedWebSite(title = title, url = url))
-            }
-        }
-    }
-
-    private fun persistSavedSites() {
-        val arr = JSONArray()
-        savedSites.forEach { site ->
-            arr.put(
-                JSONObject()
-                    .put("title", site.title)
-                    .put("url", site.url),
+        val playIcon = TextView(this).apply {
+            text = "▶"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            background = roundRect(
+                fill = Color.parseColor("#33FFFFFF"),
+                stroke = Color.parseColor("#88FFFFFF"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(13).toFloat(),
             )
         }
-        val prefs = getSharedPreferences(BOOKMARKS_PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(BOOKMARKS_LIST_KEY, arr.toString()).apply()
-    }
-
-    private fun toggleSaveCurrentSite() {
-        val url = currentUrl.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
-        val existingIdx = savedSites.indexOfFirst { it.url == url }
-        if (existingIdx >= 0) {
-            savedSites.removeAt(existingIdx)
-            persistSavedSites()
-            return
+        playPill.addView(playIcon, LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+            marginEnd = dp(8)
+        })
+        val playTextCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
-        val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault(url)
-        val title = currentPageTitle.takeIf { it.isNotBlank() } ?: host
-        savedSites.add(0, SavedWebSite(title = title, url = url))
-        persistSavedSites()
-        Toast.makeText(this, getString(R.string.web_player_site_saved), Toast.LENGTH_SHORT).show()
+        val playTitle = TextView(this).apply {
+            text = "Play"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        playSubtitleText = TextView(this).apply {
+            text = "Waiting..."
+            setTextColor(Color.parseColor("#B8FFFFFF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+        }
+        playTextCol.addView(playTitle)
+        playTextCol.addView(playSubtitleText)
+        playPill.addView(playTextCol)
+        updatePlayPill()
+
+        webContainer.addView(
+            playPill,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.END,
+            ).apply {
+                marginEnd = dp(14)
+                bottomMargin = dp(16)
+            },
+        )
+
+        // HTML5 fullscreen video container
+        fullscreenContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+            elevation = dp(30).toFloat()
+        }
+        webContainer.addView(
+            fullscreenContainer,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
+        rootContainer.addView(
+            webContainer,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            ),
+        )
     }
 
-    private fun removeSavedSite(url: String) {
-        savedSites.removeAll { it.url == url }
-        persistSavedSites()
+    private fun configureInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            toolbar.setPadding(dp(6), sysBars.top + dp(8), dp(6), dp(8))
+            rootContainer.setPadding(0, 0, 0, maxOf(sysBars.bottom, ime.bottom))
+            insets
+        }
+        ViewCompat.requestApplyInsets(rootContainer)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createConfiguredWebView(
-        context: android.content.Context,
-        initialUrl: String,
-    ): WebView = WebView(context).apply {
-        layoutParams = ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        )
-        setBackgroundColor(android.graphics.Color.parseColor("#121218"))
-
-        val defaultUa = settings.userAgentString.orEmpty()
+    private fun configureWebView(initialUrl: String) {
+        val defaultUa = webView.settings.userAgentString.orEmpty()
         val chromeLikeUa = defaultUa.replace("; wv)", ")").replace("Version/4.0 ", "")
         lastUserAgent = chromeLikeUa
 
-        settings.apply {
+        webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
@@ -1420,15 +550,17 @@ class WebPlayerActivity : ComponentActivity() {
             userAgentString = chromeLikeUa
         }
 
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.setAcceptCookie(true)
-        cookieManager.setAcceptThirdPartyCookies(this, true)
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
+        }
 
-        addJavascriptInterface(PassiveStreamBridge(), "MyPlayerBridge")
+        webView.addJavascriptInterface(PassiveStreamBridge(), "MyPlayerBridge")
 
-        webChromeClient = object : WebChromeClient() {
+        webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                pageProgress = newProgress
+                progressBar.progress = newProgress
+                progressBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
             }
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
@@ -1445,10 +577,13 @@ class WebPlayerActivity : ComponentActivity() {
                 resultMsg: Message?,
             ): Boolean {
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: run {
-                    if (isAdBlockEnabled) blockedAdsCount++
+                    if (isAdBlockEnabled) {
+                        blockedAdsCount++
+                        updateAdBlockBadge()
+                    }
                     return false
                 }
-                val tempWebView = WebView(context)
+                val tempWebView = WebView(this@WebPlayerActivity)
                 tempWebView.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         popupView: WebView?,
@@ -1475,29 +610,20 @@ class WebPlayerActivity : ComponentActivity() {
                 return true
             }
 
-            override fun onJsAlert(
-                view: WebView?,
-                url: String?,
-                message: String?,
-                result: JsResult?,
-            ): Boolean {
+            override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
                 if (isAdBlockEnabled) {
                     blockedAdsCount++
+                    updateAdBlockBadge()
                     result?.cancel()
-                    Toast.makeText(this@WebPlayerActivity, getString(R.string.web_player_blocked_dialog), Toast.LENGTH_SHORT).show()
                     return true
                 }
                 return super.onJsAlert(view, url, message, result)
             }
 
-            override fun onJsConfirm(
-                view: WebView?,
-                url: String?,
-                message: String?,
-                result: JsResult?,
-            ): Boolean {
+            override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
                 if (isAdBlockEnabled) {
                     blockedAdsCount++
+                    updateAdBlockBadge()
                     result?.cancel()
                     return true
                 }
@@ -1513,45 +639,56 @@ class WebPlayerActivity : ComponentActivity() {
             ): Boolean {
                 if (isAdBlockEnabled) {
                     blockedAdsCount++
+                    updateAdBlockBadge()
                     result?.cancel()
                     return true
                 }
                 return super.onJsPrompt(view, url, message, defaultValue, result)
             }
 
-            override fun onShowCustomView(view: View?, callback: WebChromeClient.CustomViewCallback?) {
-                if (fullscreenVideoView != null) {
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null || fullscreenContainer.childCount > 0) {
                     callback?.onCustomViewHidden()
                     return
                 }
-                fullscreenVideoView = view
                 fullscreenCallback = callback
+                fullscreenContainer.addView(
+                    view,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+                fullscreenContainer.visibility = View.VISIBLE
+                toolbar.visibility = View.GONE
             }
 
             override fun onHideCustomView() {
-                fullscreenVideoView = null
+                fullscreenContainer.removeAllViews()
+                fullscreenContainer.visibility = View.GONE
+                toolbar.visibility = View.VISIBLE
                 fullscreenCallback = null
             }
         }
 
-        webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?,
-            ): Boolean {
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val targetUri = request?.url ?: return false
                 val scheme = targetUri.scheme?.lowercase() ?: return true
                 if (scheme != "http" && scheme != "https") {
-                    if (isAdBlockEnabled) blockedAdsCount++
+                    if (isAdBlockEnabled) {
+                        blockedAdsCount++
+                        updateAdBlockBadge()
+                    }
                     return true
                 }
-                // Only guard top-level page redirects; allow normal embedded video iframes
                 if (request.isForMainFrame) {
                     return handleCrossSiteNavigation(targetUri.toString(), isPopup = false)
                 }
                 val currentHost = view?.url?.let { runCatching { Uri.parse(it).host }.getOrNull() }
                 if (isAdBlockEnabled && WebAdBlocker.isBlockedPopupHost(targetUri, currentHost, customBlockedDomains)) {
                     blockedAdsCount++
+                    updateAdBlockBadge()
                     return true
                 }
                 return false
@@ -1562,14 +699,19 @@ class WebPlayerActivity : ComponentActivity() {
                 request: WebResourceRequest?,
             ): WebResourceResponse? {
                 val uri = request?.url ?: return null
-                if (latestAdBlockEnabled && WebAdBlocker.shouldBlock(uri, customBlockedDomains)) {
-                    runOnUiThread { blockedAdsCount++ }
+                if (isAdBlockEnabled && WebAdBlocker.shouldBlock(uri, customBlockedDomains)) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            blockedAdsCount++
+                            updateAdBlockBadge()
+                        }
+                    }
                     return WebAdBlocker.emptyResponse()
                 }
                 val urlStr = uri.toString()
                 val referer = request.requestHeaders?.get("Referer")
                     ?: request.requestHeaders?.get("referer")
-                    ?: latestPageUrl
+                    ?: currentUrl
                 recordDetectedStream(url = urlStr, referer = referer)
                 recordDetectedSubtitle(url = urlStr)
                 return super.shouldInterceptRequest(view, request)
@@ -1584,30 +726,36 @@ class WebPlayerActivity : ComponentActivity() {
                         detectedStreams.clear()
                         detectedSubtitles.clear()
                         selectedDefaultSubUrl = null
+                        updatePlayPill()
                     }
                     currentUrl = url
-                    latestPageUrl = url
+                    if (!addressInput.hasFocus()) {
+                        addressInput.setText(url)
+                    }
+                    updateBookmarkIcon()
                     saveLastPage(url, view?.title)
                 }
-                canGoBack = view?.canGoBack() == true
-                canGoForward = view?.canGoForward() == true
+                updateBackButton()
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                pageLoadError = null
-                if (!url.isNullOrBlank()) {
+                errorCard.visibility = View.GONE
+                if (!url.isNullOrBlank() && url.startsWith("http")) {
+                    if (userInitiatedUrl == url) userInitiatedUrl = null
                     currentUrl = url
-                    latestPageUrl = url
+                    if (!addressInput.hasFocus()) {
+                        addressInput.setText(url)
+                    }
+                    updateBookmarkIcon()
                 }
-                canGoBack = view?.canGoBack() == true
-                canGoForward = view?.canGoForward() == true
+                updateBackButton()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                canGoBack = view?.canGoBack() == true
-                canGoForward = view?.canGoForward() == true
+                updateBackButton()
+                updateBookmarkIcon()
                 saveLastPage(url, view?.title)
                 view?.evaluateJavascript(PASSIVE_OBSERVER_JS, null)
             }
@@ -1619,30 +767,703 @@ class WebPlayerActivity : ComponentActivity() {
             ) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
-                    pageLoadError = error?.description?.toString()?.takeIf { it.isNotBlank() }
-                        ?: "Page failed to load"
+                    val desc = error?.description?.toString()?.takeIf { it.isNotBlank() }
+                        ?: "Couldn't load this page"
+                    errorTextView.text = desc
+                    errorCard.visibility = View.VISIBLE
                 }
             }
         }
 
-        loadUrl(initialUrl)
+        updateBookmarkIcon()
+        updateBackButton()
+        webView.loadUrl(initialUrl)
+    }
+
+    private fun handleCrossSiteNavigation(targetUrl: String, isPopup: Boolean): Boolean {
+        val targetUri = runCatching { Uri.parse(targetUrl) }.getOrNull() ?: return true
+        val scheme = targetUri.scheme?.lowercase() ?: return true
+        if (scheme != "http" && scheme != "https") {
+            if (isAdBlockEnabled) {
+                blockedAdsCount++
+                updateAdBlockBadge()
+            }
+            return true
+        }
+        val host = targetUri.host?.lowercase()?.trimEnd('.').orEmpty()
+        val targetRoot = WebAdBlocker.getRootDomain(host)
+        val currentHost = runCatching { Uri.parse(currentUrl).host }.getOrNull()
+
+        if (userInitiatedUrl == targetUrl) {
+            userInitiatedUrl = null
+            return false
+        }
+        if (isAdBlockEnabled && WebAdBlocker.isBlockedPopupHost(targetUri, currentHost, customBlockedDomains)) {
+            blockedAdsCount++
+            updateAdBlockBadge()
+            showBlockedToast(host)
+            return true
+        }
+        if (!isPopup && targetRoot != null && targetRoot in sessionAllowedRoots) {
+            return false
+        }
+        if (isPopup || WebAdBlocker.isCrossSite(targetUri, currentUrl)) {
+            if (isPopup && targetRoot != null && targetRoot in sessionAllowedRoots) {
+                userInitiatedUrl = targetUrl
+                webView.loadUrl(targetUrl)
+                return true
+            }
+            showTabBanner(targetUrl, host.ifBlank { targetUrl })
+            return true
+        }
+        return false
+    }
+
+    private fun showTabBanner(url: String, host: String) {
+        pendingTabUrl = url
+        tabPromptText.text = "Open $host?"
+        tabPromptBanner.visibility = View.VISIBLE
+    }
+
+    private fun dismissTabBanner() {
+        pendingTabUrl = null
+        tabPromptBanner.visibility = View.GONE
+    }
+
+    private fun showBlockedToast(host: String) {
+        val now = System.currentTimeMillis()
+        if (host.isBlank() || now - lastBlockedToastAtMs < 2_000L) return
+        lastBlockedToastAtMs = now
+        Toast.makeText(this, "Blocked: $host", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun handleSafeBackPress() {
+        when {
+            activeDialog?.isShowing == true -> {
+                activeDialog?.dismiss()
+                activeDialog = null
+            }
+            fullscreenContainer.visibility == View.VISIBLE -> {
+                fullscreenCallback?.onCustomViewHidden()
+                fullscreenContainer.removeAllViews()
+                fullscreenContainer.visibility = View.GONE
+                toolbar.visibility = View.VISIBLE
+                fullscreenCallback = null
+            }
+            tabPromptBanner.visibility == View.VISIBLE -> {
+                blockedAdsCount++
+                updateAdBlockBadge()
+                dismissTabBanner()
+            }
+            webView.canGoBack() -> webView.goBack()
+            isAwayFromSafeHome() -> navigateTo(initialSafeUrl)
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressAtMs < 2_000L) {
+                    finish()
+                } else {
+                    lastBackPressAtMs = now
+                    Toast.makeText(this, "Press Back again to close browser", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun isAwayFromSafeHome(): Boolean =
+        initialSafeUrl.isNotBlank() &&
+            WebAdBlocker.isCrossSite(runCatching { Uri.parse(currentUrl) }.getOrNull(), initialSafeUrl)
+
+    private fun navigateTo(input: String) {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return
+        val normalized = when {
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+            trimmed.contains('.') && !trimmed.contains(' ') -> "https://$trimmed"
+            else -> "https://www.google.com/search?q=${Uri.encode(trimmed)}"
+        }
+        WebAdBlocker.getRootDomain(runCatching { Uri.parse(normalized).host }.getOrNull())
+            ?.let(sessionAllowedRoots::add)
+        userInitiatedUrl = normalized
+        saveLastPage(normalized, null)
+        dismissTabBanner()
+        errorCard.visibility = View.GONE
+        detectedStreams.clear()
+        detectedSubtitles.clear()
+        selectedDefaultSubUrl = null
+        updatePlayPill()
+        addressInput.setText(normalized)
+        webView.loadUrl(normalized)
+    }
+
+    private fun saveLastPage(url: String?, title: String?) {
+        val safeUrl = url?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
+        val uri = runCatching { Uri.parse(safeUrl) }.getOrNull() ?: return
+        val root = WebAdBlocker.getRootDomain(uri.host) ?: return
+        if (WebAdBlocker.shouldBlock(uri, customBlockedDomains)) return
+        if (WebAdBlocker.looksLikeAdRedirectUrl(safeUrl)) return
+        if (root !in sessionAllowedRoots) return
+        lifecycleScope.launch {
+            preferencesRepository.updatePlayerPreferences { prefs ->
+                prefs.copy(
+                    lastWebPlayerUrl = safeUrl,
+                    lastWebPlayerTitle = title?.takeIf { it.isNotBlank() } ?: prefs.lastWebPlayerTitle,
+                )
+            }
+        }
+    }
+
+    private fun recordDetectedStream(url: String, qualityHint: String = "", referer: String? = null) {
+        val origin = referer?.let { ref ->
+            runCatching {
+                val u = Uri.parse(ref)
+                if (u.scheme != null && u.host != null) "${u.scheme}://${u.host}" else null
+            }.getOrNull()
+        }
+        val candidate = WebStreamDetector.classifyStream(
+            url = url,
+            qualityHint = qualityHint,
+            referer = referer,
+            origin = origin,
+        ) ?: return
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            synchronized(detectedStreams) {
+                if (detectedStreams.none { it.url == candidate.url }) {
+                    detectedStreams.add(candidate)
+                    detectedStreams.sortByDescending { it.sortScore }
+                }
+            }
+            updatePlayPill()
+        }
+    }
+
+    private fun recordDetectedSubtitle(url: String, label: String = "", srclang: String = "") {
+        val candidate = WebStreamDetector.classifySubtitle(
+            url = url,
+            rawLabel = label,
+            srclang = srclang,
+        ) ?: return
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            synchronized(detectedSubtitles) {
+                val idx = detectedSubtitles.indexOfFirst { it.url == candidate.url }
+                if (idx >= 0) {
+                    val existing = detectedSubtitles[idx]
+                    if (existing.rawLabel.isBlank() && candidate.rawLabel.isNotBlank()) {
+                        detectedSubtitles[idx] = candidate
+                    }
+                } else {
+                    detectedSubtitles.add(candidate)
+                    detectedSubtitles.sortBy { it.tier.ordinal }
+                    if (selectedDefaultSubUrl == null && candidate.tier != SubtitleMatchTier.POSSIBLE_UNLABELED_ENGLISH) {
+                        selectedDefaultSubUrl = candidate.url
+                    }
+                }
+            }
+            updatePlayPill()
+        }
+    }
+
+    private fun launchInPlayer(stream: DetectedWebStream) {
+        val pageUrl = stream.referer?.takeIf { it.startsWith("http") } ?: currentUrl.takeIf { it.startsWith("http") }
+        val origin = stream.origin ?: pageUrl?.let { ref ->
+            runCatching {
+                val u = Uri.parse(ref)
+                if (u.scheme != null && u.host != null) "${u.scheme}://${u.host}" else null
+            }.getOrNull()
+        }
+        val cookies = runCatching {
+            val streamCookie = CookieManager.getInstance().getCookie(stream.url).orEmpty()
+            val pageCookie = pageUrl?.let { CookieManager.getInstance().getCookie(it) }.orEmpty()
+            if (streamCookie.isNotBlank()) streamCookie else pageCookie
+        }.getOrDefault("")
+
+        val headersBundle = Bundle().apply {
+            if (lastUserAgent.isNotBlank()) putString("User-Agent", lastUserAgent)
+            if (!pageUrl.isNullOrBlank()) putString("Referer", pageUrl)
+            if (!origin.isNullOrBlank()) putString("Origin", origin)
+            if (cookies.isNotBlank()) putString("Cookie", cookies)
+        }
+
+        val subsCopy = synchronized(detectedSubtitles) { detectedSubtitles.toList() }
+        val playerIntent = Intent(this, PlayerActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            data = Uri.parse(stream.url)
+            putExtra(
+                PlayerApi.API_TITLE,
+                currentPageTitle.takeIf { it.isNotBlank() } ?: stream.qualityLabel,
+            )
+            putExtra("headers", headersBundle)
+            if (subsCopy.isNotEmpty()) {
+                val subUris = ArrayList<Uri>(subsCopy.map { Uri.parse(it.url) })
+                val subNames = subsCopy.map { it.displayLabel }.toTypedArray()
+                val defaultUrl = selectedDefaultSubUrl ?: subsCopy.first().url
+                putParcelableArrayListExtra(PlayerApi.API_SUBS, subUris)
+                putExtra(PlayerApi.API_SUBS_NAME, subNames)
+                putParcelableArrayListExtra(PlayerApi.API_SUBS_ENABLE, arrayListOf(Uri.parse(defaultUrl)))
+            }
+        }
+        startActivity(playerIntent)
+    }
+
+    private fun showStreamPickerDialog() {
+        val streams = synchronized(detectedStreams) { detectedStreams.toList() }
+        val subs = synchronized(detectedSubtitles) { detectedSubtitles.toList() }
+        val (dialog, content) = makeGlassDialog("Select quality")
+
+        if (subs.isNotEmpty()) {
+            val subHeader = TextView(this).apply {
+                text = "${subs.size} English subtitle(s) ready — tap one as default"
+                setTextColor(Color.parseColor("#9DF7BD"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(0, 0, 0, dp(6))
+            }
+            content.addView(subHeader)
+            subs.forEach { sub ->
+                val isSelected = (selectedDefaultSubUrl ?: subs.first().url) == sub.url
+                val subRow = TextView(this).apply {
+                    text = (if (isSelected) "✓  " else "    ") + sub.displayLabel
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setPadding(dp(12), dp(9), dp(12), dp(9))
+                    background = roundRect(
+                        fill = if (isSelected) Color.parseColor("#337CF2A5") else Color.parseColor("#18FFFFFF"),
+                        stroke = if (isSelected) Color.parseColor("#AA7CF2A5") else Color.parseColor("#28FFFFFF"),
+                        strokeWidthPx = dp(1),
+                        radiusPx = dp(12).toFloat(),
+                    )
+                    setOnClickListener {
+                        selectedDefaultSubUrl = sub.url
+                        dialog.dismiss()
+                        showStreamPickerDialog()
+                    }
+                }
+                content.addView(subRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(6)
+                })
+            }
+        } else {
+            val noSub = TextView(this).apply {
+                text = "No English subtitles detected yet"
+                setTextColor(Color.parseColor("#99FFFFFF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(0, 0, 0, dp(8))
+            }
+            content.addView(noSub)
+        }
+
+        val streamSpacer = View(this)
+        content.addView(streamSpacer, LinearLayout.LayoutParams(1, dp(6)))
+
+        streams.forEach { stream ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = roundRect(
+                    fill = Color.parseColor("#26FFFFFF"),
+                    stroke = Color.parseColor("#44FFFFFF"),
+                    strokeWidthPx = dp(1),
+                    radiusPx = dp(14).toFloat(),
+                )
+                setOnClickListener {
+                    dialog.dismiss()
+                    launchInPlayer(stream)
+                }
+            }
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(TextView(this).apply {
+                text = stream.qualityLabel
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            col.addView(TextView(this).apply {
+                text = runCatching { Uri.parse(stream.url).host.orEmpty() }.getOrDefault("")
+                setTextColor(Color.parseColor("#99FFFFFF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(TextView(this).apply {
+                text = "▶"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            })
+            content.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            })
+        }
+
+        activeDialog = dialog
+        dialog.show()
+    }
+
+    private fun showSavedSitesDialog() {
+        val (dialog, content) = makeGlassDialog("Saved sites & blocker")
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val isSaved = savedSites.any { it.url == currentUrl }
+        val saveBtn = makeActionChip(
+            text = if (isSaved) "★ Saved" else "+ Save this page",
+            bgColor = if (isSaved) Color.parseColor("#33FFD180") else Color.parseColor("#3839D98A"),
+            textColor = if (isSaved) Color.parseColor("#FFD180") else Color.parseColor("#9DF7BD"),
+        ) {
+            toggleSaveCurrentSite()
+            dialog.dismiss()
+            showSavedSitesDialog()
+        }
+        val fliBtn = makeActionChip("fli.cx", Color.parseColor("#24FFFFFF"), Color.WHITE) {
+            dialog.dismiss()
+            navigateTo(PlayerPreferences.DEFAULT_WEB_PLAYER_URL)
+        }
+        actionRow.addView(saveBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(8)
+        })
+        actionRow.addView(fliBtn)
+        content.addView(actionRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(10)
+        })
+
+        // Community blocklist status + Update button
+        val filterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(10), dp(8))
+            background = roundRect(
+                fill = Color.parseColor("#1AFFFFFF"),
+                stroke = Color.parseColor("#28FFFFFF"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(12).toFloat(),
+            )
+        }
+        val ruleText = TextView(this).apply {
+            val count = WebAdBlocker.loadedDomainCount()
+            text = "Blocker: ${"%,d".format(count)} rules (HaGeZi + OISD)"
+            setTextColor(Color.parseColor("#9DF7BD"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        }
+        val updateBtn = makeActionChip("Update", Color.parseColor("#26FFFFFF"), Color.WHITE) {
+            Toast.makeText(this, "Updating blocklists...", Toast.LENGTH_SHORT).show()
+            WebAdBlocker.ensureInitialized(this, forceRefresh = true) { total ->
+                runOnUiThread {
+                    Toast.makeText(this, "Updated: ${"%,d".format(total)} rules active", Toast.LENGTH_SHORT).show()
+                    ruleText.text = "Blocker: ${"%,d".format(total)} rules (HaGeZi + OISD)"
+                }
+            }
+        }
+        filterRow.addView(ruleText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        filterRow.addView(updateBtn)
+        content.addView(filterRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(12)
+        })
+
+        if (savedSites.isEmpty()) {
+            content.addView(TextView(this).apply {
+                text = "No saved sites yet. Tap \"+ Save this page\" to keep sites for later."
+                setTextColor(Color.parseColor("#99FFFFFF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(0, dp(4), 0, dp(8))
+            })
+        } else {
+            savedSites.toList().forEach { site ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(10), dp(8), dp(10))
+                    background = roundRect(
+                        fill = Color.parseColor("#18FFFFFF"),
+                        stroke = Color.parseColor("#24FFFFFF"),
+                        strokeWidthPx = dp(1),
+                        radiusPx = dp(12).toFloat(),
+                    )
+                    setOnClickListener {
+                        dialog.dismiss()
+                        navigateTo(site.url)
+                    }
+                }
+                val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                col.addView(TextView(this).apply {
+                    text = site.title
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                col.addView(TextView(this).apply {
+                    text = site.url
+                    setTextColor(Color.parseColor("#88FFFFFF"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                val delBtn = makeToolbarIconButton("✕", 13f) {
+                    removeSavedSite(site.url)
+                    dialog.dismiss()
+                    showSavedSitesDialog()
+                }
+                row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(delBtn, LinearLayout.LayoutParams(dp(30), dp(30)))
+                content.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8)
+                })
+            }
+        }
+
+        activeDialog = dialog
+        dialog.show()
+    }
+
+    private fun makeGlassDialog(titleText: String): Pair<Dialog, LinearLayout> {
+        val dialog = Dialog(this).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setCanceledOnTouchOutside(true)
+            setOnDismissListener {
+                if (activeDialog === this) activeDialog = null
+            }
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+            background = roundRect(
+                fill = Color.parseColor("#F21A1B24"),
+                stroke = Color.parseColor("#55FFFFFF"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(22).toFloat(),
+            )
+        }
+
+        // Always has a crystal-clear X close button!
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        val title = TextView(this).apply {
+            text = titleText
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val closeBtn = makeToolbarIconButton("✕", 15f) {
+            dialog.dismiss()
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(closeBtn, LinearLayout.LayoutParams(dp(32), dp(32)))
+        card.addView(header)
+
+        val scroll = ScrollView(this)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(body)
+        card.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        dialog.setContentView(card)
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.92f).toInt(),
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        return dialog to body
+    }
+
+    private fun makeToolbarIconButton(symbol: String, sizeSp: Float, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = symbol
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+            gravity = Gravity.CENTER
+            background = roundRect(
+                fill = Color.parseColor("#2AFFFFFF"),
+                stroke = Color.parseColor("#44FFFFFF"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(17).toFloat(),
+            )
+            setOnClickListener { onClick() }
+        }
+
+    private fun makeActionChip(text: String, bgColor: Int, textColor: Int, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            this.text = text
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = roundRect(
+                fill = bgColor,
+                stroke = Color.parseColor("#44FFFFFF"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(12).toFloat(),
+            )
+            setOnClickListener { onClick() }
+        }
+
+    private fun roundRect(fill: Int, stroke: Int, strokeWidthPx: Int, radiusPx: Float): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(fill)
+            setStroke(strokeWidthPx, stroke)
+        }
+
+    private fun updateAdBlockBadge() {
+        if (isAdBlockEnabled) {
+            adBlockBadge.text = "🛡 $blockedAdsCount"
+            adBlockBadge.setTextColor(Color.parseColor("#7CF2A5"))
+            adBlockBadge.background = roundRect(
+                fill = Color.parseColor("#2639D98A"),
+                stroke = Color.parseColor("#887CF2A5"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(17).toFloat(),
+            )
+        } else {
+            adBlockBadge.text = "OFF"
+            adBlockBadge.setTextColor(Color.parseColor("#99FFFFFF"))
+            adBlockBadge.background = roundRect(
+                fill = Color.parseColor("#18FFFFFF"),
+                stroke = Color.parseColor("#33FFFFFF"),
+                strokeWidthPx = dp(1),
+                radiusPx = dp(17).toFloat(),
+            )
+        }
+    }
+
+    private fun updatePlayPill() {
+        val streamCount = detectedStreams.size
+        val subCount = detectedSubtitles.size
+        playSubtitleText.text = when {
+            streamCount == 0 -> "Waiting..."
+            subCount > 0 -> "${streamCount}Q · ${subCount} EN"
+            else -> "${streamCount}Q"
+        }
+        playSubtitleText.setTextColor(
+            if (streamCount > 0) Color.parseColor("#9DF7BD") else Color.parseColor("#99FFFFFF"),
+        )
+        playPill.background = roundRect(
+            fill = if (streamCount > 0) Color.parseColor("#CC1B2B24") else Color.parseColor("#B31A1B24"),
+            stroke = if (streamCount > 0) Color.parseColor("#BB7CF2A5") else Color.parseColor("#66FFFFFF"),
+            strokeWidthPx = dp(1),
+            radiusPx = dp(26).toFloat(),
+        )
+    }
+
+    private fun updateBackButton() {
+        val enabled = webView.canGoBack() || isAwayFromSafeHome()
+        backButton.alpha = if (enabled) 1f else 0.4f
+    }
+
+    private fun updateBookmarkIcon() {
+        val isSaved = savedSites.any { it.url == currentUrl }
+        bookmarkButton.text = if (isSaved) "★" else "☆"
+        bookmarkButton.setTextColor(if (isSaved) Color.parseColor("#FFD180") else Color.WHITE)
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(addressInput.windowToken, 0)
+    }
+
+    private fun dp(value: Int): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            resources.displayMetrics,
+        ).toInt()
+
+    private fun loadCustomBlockedDomains() {
+        val prefs = getSharedPreferences(ADBLOCK_PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getStringSet(ADBLOCK_CUSTOM_DOMAINS_KEY, emptySet()).orEmpty()
+        customBlockedDomains.clear()
+        customBlockedDomains.addAll(saved)
+    }
+
+    private fun loadSavedSites() {
+        val prefs = getSharedPreferences(BOOKMARKS_PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(BOOKMARKS_LIST_KEY, null).orEmpty()
+        savedSites.clear()
+        if (raw.isBlank()) return
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val url = obj.optString("url").takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: continue
+                val title = obj.optString("title").ifBlank { Uri.parse(url).host.orEmpty() }
+                savedSites.add(SavedWebSite(title = title, url = url))
+            }
+        }
+    }
+
+    private fun persistSavedSites() {
+        val arr = JSONArray()
+        savedSites.forEach { site ->
+            arr.put(JSONObject().put("title", site.title).put("url", site.url))
+        }
+        getSharedPreferences(BOOKMARKS_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(BOOKMARKS_LIST_KEY, arr.toString())
+            .apply()
+    }
+
+    private fun toggleSaveCurrentSite() {
+        val url = currentUrl.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
+        val existing = savedSites.indexOfFirst { it.url == url }
+        if (existing >= 0) {
+            savedSites.removeAt(existing)
+            persistSavedSites()
+            updateBookmarkIcon()
+            return
+        }
+        val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault(url)
+        val title = currentPageTitle.takeIf { it.isNotBlank() } ?: host
+        savedSites.add(0, SavedWebSite(title = title, url = url))
+        persistSavedSites()
+        updateBookmarkIcon()
+        Toast.makeText(this, "Saved for later", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun removeSavedSite(url: String) {
+        savedSites.removeAll { it.url == url }
+        persistSavedSites()
+        updateBookmarkIcon()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        webView.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+    }
+
+    override fun onDestroy() {
+        activeDialog?.dismiss()
+        activeDialog = null
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.stopLoading()
+        webView.destroy()
+        super.onDestroy()
     }
 
     private inner class PassiveStreamBridge {
         @JavascriptInterface
         fun onStream(url: String?, qualityHint: String?) {
             if (url.isNullOrBlank()) return
-            recordDetectedStream(
-                url = url,
-                qualityHint = qualityHint.orEmpty(),
-                referer = latestPageUrl,
-            )
+            recordDetectedStream(url = url, qualityHint = qualityHint.orEmpty(), referer = currentUrl)
         }
 
         @JavascriptInterface
         fun onMasterPlaylist(masterUrl: String?, manifestText: String?) {
             if (masterUrl.isNullOrBlank() || manifestText.isNullOrBlank()) return
-            val pageRef = latestPageUrl
+            val pageRef = currentUrl
             val origin = runCatching {
                 val u = Uri.parse(pageRef)
                 if (u.scheme != null && u.host != null) "${u.scheme}://${u.host}" else null
@@ -1654,53 +1475,30 @@ class WebPlayerActivity : ComponentActivity() {
                 origin = origin,
             )
             runOnUiThread {
-                variants.forEach { candidate ->
-                    if (detectedStreams.none { it.url == candidate.url }) {
-                        detectedStreams.add(candidate)
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                synchronized(detectedStreams) {
+                    variants.forEach { candidate ->
+                        if (detectedStreams.none { it.url == candidate.url }) {
+                            detectedStreams.add(candidate)
+                        }
                     }
+                    detectedStreams.sortByDescending { it.sortScore }
                 }
-                detectedStreams.sortByDescending { it.sortScore }
+                updatePlayPill()
             }
         }
 
         @JavascriptInterface
         fun onSubtitle(url: String?, label: String?, srclang: String?) {
             if (url.isNullOrBlank()) return
-            recordDetectedSubtitle(
-                url = url,
-                label = label.orEmpty(),
-                srclang = srclang.orEmpty(),
-            )
+            recordDetectedSubtitle(url = url, label = label.orEmpty(), srclang = srclang.orEmpty())
         }
+
         @JavascriptInterface
         fun onNewWindowRequest(url: String?) {
             if (url.isNullOrBlank()) return
-            runOnUiThread {
-                handleCrossSiteNavigation(url, isPopup = true)
-            }
+            runOnUiThread { handleCrossSiteNavigation(url, isPopup = true) }
         }
-    }
-}
-
-@Composable
-private fun GlassToolbarButton(
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    content: @Composable () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(32.dp)
-            .crystalGlass(
-                shape = CircleShape,
-                tintAlpha = 0.36f,
-                highlightAlpha = 0.20f,
-                elevation = 4.dp,
-            )
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
     }
 }
 

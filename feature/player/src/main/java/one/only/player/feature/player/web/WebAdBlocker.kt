@@ -1,17 +1,48 @@
 package one.only.player.feature.player.web
 
+import android.content.Context
 import android.net.Uri
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Lightweight, zero-bloat O(1) domain + pattern ad, tracker, and popup-redirect blocker
- * inspired by OISD / EasyList / AdGuard mobile rules. Runs inside shouldInterceptRequest
- * and shouldOverrideUrlLoading with microsecond overhead.
+ * Fast O(1) community ad, pop-up, tracker, and scam blocker powered by:
+ * - HaGeZi Pop-Up Ads (stops streaming-site pop-ups & redirects)
+ * - HaGeZi Fake / Scams (stops phishing, traps, and fake sites)
+ * - HaGeZi Multi LIGHT (zero-breakage ads & trackers)
+ * - OISD Small ("Block. Don't break.")
+ *
+ * Downloads once every 3 days into app storage (~2.5 MB), loads into memory in <100 ms,
+ * and falls back cleanly to a built-in instant list while offline or on first launch.
  */
 internal object WebAdBlocker {
-    private val blockedDomains: Set<String> = hashSetOf(
-        // Major ad networks & tracking
+    private const val CACHE_FILE_NAME = "web_adblock_domains.txt"
+    private const val REFRESH_INTERVAL_MS = 3L * 24L * 60L * 60L * 1000L
+
+    private val COMMUNITY_LIST_URLS = listOf(
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/popupads-onlydomains.txt",
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/fake-onlydomains.txt",
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt",
+        "https://small.oisd.nl/domainswild",
+    )
+
+    // Domains that should never be falsely blocked by generic rules
+    private val safeAllowDomains: Set<String> = hashSetOf(
+        "fli.cx",
+        "glowcrate.top",
+        "google.com",
+        "gstatic.com",
+        "googleapis.com",
+        "cloudflare.com",
+    )
+
+    // Instant built-in list active from millisecond zero before community lists finish caching
+    private val builtInBlockedDomains: Set<String> = hashSetOf(
         "doubleclick.net",
         "googlesyndication.com",
         "googleadservices.com",
@@ -42,10 +73,8 @@ internal object WebAdBlocker {
         "moatads.com",
         "adsafeprotected.com",
         "adroll.com",
-        "facebook.net",
         "hotjar.com",
         "clarity.ms",
-        // Streaming-site popup, popunder & redirect networks
         "popads.net",
         "popcash.net",
         "propellerads.com",
@@ -96,9 +125,6 @@ internal object WebAdBlocker {
         "linkvertise.com",
         "coinhive.com",
         "coin-hive.com",
-        "jsecoin.com",
-        "minero.cc",
-        "cryptoloot.pro",
         "2mdn.net",
         "imasdk.googleapis.com",
         "serving-sys.com",
@@ -115,16 +141,6 @@ internal object WebAdBlocker {
         "vungle.com",
         "ironsrc.com",
         "chartboost.com",
-        "branch.io",
-        "appsflyer.com",
-        "adjust.com",
-        "amplitude.com",
-        "mixpanel.com",
-        "segment.io",
-        "segment.com",
-        "sentry.io",
-        "bugsnag.com",
-        "yandex.ru",
         "mc.yandex.ru",
         "an.yandex.ru",
         "web3shuld.blog",
@@ -161,7 +177,7 @@ internal object WebAdBlocker {
         ".top", ".vip", ".icu", ".buzz", ".bid", ".gq", ".tk",
         ".ml", ".cf", ".ga", ".loan", ".win", ".monster",
         ".boats", ".sbs", ".shop", ".cam", ".cyou", ".lat",
-        ".bond", ".beauty",
+        ".bond", ".beauty", ".blog",
     )
 
     private val multiPartTlds = setOf(
@@ -171,16 +187,117 @@ internal object WebAdBlocker {
     )
 
     private val mediaSafeExtensions = listOf(
-        ".m3u8",
-        ".mpd",
-        ".mp4",
-        ".mkv",
-        ".webm",
-        ".vtt",
-        ".srt",
-        ".ts",
-        ".m4s",
+        ".m3u8", ".mpd", ".mp4", ".mkv", ".webm", ".vtt", ".srt", ".ts", ".m4s",
     )
+
+    @Volatile
+    private var communityDomains: Set<String> = emptySet()
+
+    private val isLoadedFromDisk = AtomicBoolean(false)
+    private val isUpdating = AtomicBoolean(false)
+    private val hostDecisionCache = ConcurrentHashMap<String, Boolean>()
+
+    fun loadedDomainCount(): Int = builtInBlockedDomains.size + communityDomains.size
+
+    /** Loads cached community domains instantly on a background thread and refreshes if >3 days old. */
+    fun ensureInitialized(
+        context: Context,
+        forceRefresh: Boolean = false,
+        onUpdated: ((Int) -> Unit)? = null,
+    ) {
+        val appContext = context.applicationContext
+        val cacheFile = File(appContext.filesDir, CACHE_FILE_NAME)
+
+        if (!isLoadedFromDisk.getAndSet(true) && cacheFile.exists()) {
+            Thread {
+                val loaded = readCacheFile(cacheFile)
+                if (loaded.isNotEmpty()) {
+                    communityDomains = loaded
+                    hostDecisionCache.clear()
+                    onUpdated?.invoke(loadedDomainCount())
+                }
+                val isStale = System.currentTimeMillis() - cacheFile.lastModified() > REFRESH_INTERVAL_MS
+                if (forceRefresh || isStale || loaded.isEmpty()) {
+                    refreshFromNetwork(cacheFile, onUpdated)
+                }
+            }.start()
+            return
+        }
+
+        val isStale = !cacheFile.exists() ||
+            System.currentTimeMillis() - cacheFile.lastModified() > REFRESH_INTERVAL_MS
+        if (forceRefresh || isStale) {
+            Thread { refreshFromNetwork(cacheFile, onUpdated) }.start()
+        } else {
+            onUpdated?.invoke(loadedDomainCount())
+        }
+    }
+
+    private fun readCacheFile(file: File): Set<String> = runCatching {
+        val set = HashSet<String>(180_000)
+        file.bufferedReader().useLines { lines ->
+            lines.forEach { raw ->
+                val d = raw.trim()
+                if (d.isNotEmpty()) set.add(d)
+            }
+        }
+        set
+    }.getOrDefault(emptySet())
+
+    private fun refreshFromNetwork(cacheFile: File, onUpdated: ((Int) -> Unit)?) {
+        if (!isUpdating.compareAndSet(false, true)) return
+        try {
+            val merged = HashSet<String>(200_000)
+            for (listUrl in COMMUNITY_LIST_URLS) {
+                runCatching {
+                    val conn = (URL(listUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 10_000
+                        readTimeout = 20_000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0")
+                    }
+                    try {
+                        if (conn.responseCode in 200..299) {
+                            conn.inputStream.bufferedReader().useLines { lines ->
+                                lines.forEach { raw ->
+                                    val line = raw.trim()
+                                    if (line.isEmpty() || line.startsWith("#") || line.startsWith("!")) return@forEach
+                                    val domain = line
+                                        .removePrefix("*.")
+                                        .removePrefix("||")
+                                        .substringBefore('^')
+                                        .lowercase()
+                                        .trimEnd('.')
+                                    if (domain.contains('.') && !domain.contains(' ') && !domain.contains('/')) {
+                                        if (domain !in safeAllowDomains) {
+                                            merged.add(domain)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+            }
+            if (merged.size > 1_000) {
+                val tempFile = File(cacheFile.parentFile, "${CACHE_FILE_NAME}.tmp")
+                tempFile.bufferedWriter().use { writer ->
+                    for (d in merged) {
+                        writer.write(d)
+                        writer.newLine()
+                    }
+                }
+                tempFile.renameTo(cacheFile)
+                communityDomains = merged
+                hostDecisionCache.clear()
+                onUpdated?.invoke(loadedDomainCount())
+            }
+        } finally {
+            isUpdating.set(false)
+        }
+    }
 
     fun shouldBlock(uri: Uri?, customBlockedDomains: Set<String> = emptySet()): Boolean {
         val target = uri ?: return false
@@ -192,8 +309,10 @@ internal object WebAdBlocker {
         val pathPart = if (qIdx >= 0) urlLower.substring(0, qIdx) else urlLower
 
         val isMediaFile = mediaSafeExtensions.any { pathPart.endsWith(it) }
+        val isAllowlisted = isInDomainSet(host, safeAllowDomains)
 
-        if (isBlockedHost(host) || isInDomainSet(host, customBlockedDomains)) return true
+        if (customBlockedDomains.isNotEmpty() && isInDomainSet(host, customBlockedDomains)) return true
+        if (!isAllowlisted && isBlockedHostCached(host)) return true
         if (isMediaFile) return false
         if (blockedPathPatterns.any { urlLower.contains(it) }) return true
         return false
@@ -212,20 +331,12 @@ internal object WebAdBlocker {
         val targetRoot = getRootDomain(host)
         val currentRoot = getRootDomain(currentHost)
         if (currentRoot != null && targetRoot != null && targetRoot != currentRoot) {
+            if (isInDomainSet(host, safeAllowDomains)) return false
             if (suspiciousRedirectTlds.any { host.endsWith(it) } || looksLikeAdRedirectUrl(target.toString())) {
                 return true
             }
         }
         return false
-    }
-
-    fun isCrossSite(targetUri: Uri?, currentUrl: String?): Boolean {
-        val targetHost = targetUri?.host?.lowercase()?.trimEnd('.') ?: return false
-        val currentHost = currentUrl?.let { runCatching { Uri.parse(it).host }.getOrNull() }
-            ?.lowercase()?.trimEnd('.') ?: return false
-        val targetRoot = getRootDomain(targetHost) ?: return false
-        val currentRoot = getRootDomain(currentHost) ?: return false
-        return targetRoot != currentRoot
     }
 
     fun looksLikeAdRedirectUrl(rawUrl: String?): Boolean {
@@ -237,7 +348,17 @@ internal object WebAdBlocker {
             url.contains("subid=") ||
             url.contains("index.php?key=") ||
             url.contains("popunder") ||
-            url.contains("/trk?")
+            url.contains("/trk?") ||
+            url.contains("utm_campaign=pop")
+    }
+
+    fun isCrossSite(targetUri: Uri?, currentUrl: String?): Boolean {
+        val targetHost = targetUri?.host?.lowercase()?.trimEnd('.') ?: return false
+        val currentHost = currentUrl?.let { runCatching { Uri.parse(it).host }.getOrNull() }
+            ?.lowercase()?.trimEnd('.') ?: return false
+        val targetRoot = getRootDomain(targetHost) ?: return false
+        val currentRoot = getRootDomain(currentHost) ?: return false
+        return targetRoot != currentRoot
     }
 
     fun getRootDomain(rawHost: String?): String? {
@@ -258,7 +379,14 @@ internal object WebAdBlocker {
         ByteArrayInputStream(ByteArray(0)),
     )
 
-    private fun isBlockedHost(host: String): Boolean = isInDomainSet(host, blockedDomains)
+    private fun isBlockedHostCached(host: String): Boolean {
+        hostDecisionCache[host]?.let { return it }
+        val blocked = isInDomainSet(host, builtInBlockedDomains) ||
+            (communityDomains.isNotEmpty() && isInDomainSet(host, communityDomains))
+        if (hostDecisionCache.size > 4_000) hostDecisionCache.clear()
+        hostDecisionCache[host] = blocked
+        return blocked
+    }
 
     private fun isInDomainSet(host: String, domains: Set<String>): Boolean {
         if (domains.isEmpty()) return false
