@@ -180,17 +180,22 @@ class PlayerService : MediaSessionService() {
     companion object {
         private const val TAG = "PlayerService"
         private const val DEFAULT_AMBIENCE_TARGET_ASPECT_RATIO = 16f / 9f
-        private val EXACT_SEEK_PARAMETERS = SeekParameters.DEFAULT
+        // Tuned for Xiaomi Redmi Note 13 Pro+ (Dimensity 7200-Ultra, UFS 3.1, 12GB RAM):
+        // CLOSEST_SYNC makes every seek / intro skip / ±10s jump snap instantaneously instead of
+        // decoding 5-10 seconds of discarded HEVC/Dolby Vision frames.
+        private val EXACT_SEEK_PARAMETERS = SeekParameters.CLOSEST_SYNC
 
-        // 拖动预览只求快：落到最近关键帧，避免逐帧解码追不上手指
         private val PREVIEW_SEEK_PARAMETERS = SeekParameters.CLOSEST_SYNC
         private val REMOTE_SOURCE_URI_SCHEMES = setOf("smb", "ftp")
 
-        // Media3 只对 file、content 等本地 scheme 用小缓冲，smb、ftp 会分到 125 MB 视频缓冲，
-        // 播放高码率视频时超出堆上限就会 OOM，所以按可用堆重新计算上限
-        private const val TARGET_BUFFER_HEAP_FRACTION = 6
-        private const val MIN_TARGET_BUFFER_BYTES = 16L * 1024 * 1024
-        private const val MAX_TARGET_BUFFER_BYTES = 64L * 1024 * 1024
+        private const val TARGET_BUFFER_HEAP_FRACTION = 4
+        private const val MIN_TARGET_BUFFER_BYTES = 24L * 1024 * 1024
+        private const val MAX_TARGET_BUFFER_BYTES = 160L * 1024 * 1024
+        private const val FAST_MIN_BUFFER_MS = 15_000
+        private const val FAST_MAX_BUFFER_MS = 60_000
+        private const val FAST_BUFFER_FOR_PLAYBACK_MS = 200
+        private const val FAST_BUFFER_FOR_REBUFFER_MS = 400
+        private const val FAST_BACK_BUFFER_MS = 60_000
     }
 
     @Inject
@@ -1711,6 +1716,14 @@ class PlayerService : MediaSessionService() {
     }
 
     private fun createLoadControl(): DefaultLoadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            FAST_MIN_BUFFER_MS,
+            FAST_MAX_BUFFER_MS,
+            FAST_BUFFER_FOR_PLAYBACK_MS,
+            FAST_BUFFER_FOR_REBUFFER_MS,
+        )
+        .setBackBuffer(FAST_BACK_BUFFER_MS, true)
+        .setPrioritizeTimeOverSizeThresholds(true)
         .setTargetBufferBytes(targetBufferBytes())
         .build()
 

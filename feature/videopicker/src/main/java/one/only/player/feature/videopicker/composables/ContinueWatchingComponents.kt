@@ -49,6 +49,7 @@ import one.only.player.core.common.Utils
 import one.only.player.core.model.Video
 import one.only.player.core.ui.R
 import one.only.player.core.ui.designsystem.AppIcons
+import one.only.player.core.ui.designsystem.crystalGlass
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -315,5 +316,38 @@ internal fun ContinueWatchingButton(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun WebStreamButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = stringResource(id = R.string.web_player_open_tooltip)
+    val buttonShape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = modifier
+            .size(width = 58.dp, height = 44.dp)
+            .crystalGlass(
+                shape = buttonShape,
+                tintAlpha = 0.42f,
+                highlightAlpha = 0.28f,
+                rimTopAlpha = 0.72f,
+                rimBottomAlpha = 0.20f,
+                borderWidth = 1.25.dp,
+                elevation = 10.dp,
+            )
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = label }
+            .testTag("btn_web_stream"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = AppIcons.Link,
+            contentDescription = label,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }

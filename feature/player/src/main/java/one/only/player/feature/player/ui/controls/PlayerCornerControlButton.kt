@@ -1,7 +1,11 @@
 package one.only.player.feature.player.ui.controls
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
+import one.only.player.core.ui.designsystem.LocalCrystalGlassTint
+import one.only.player.core.ui.designsystem.crystalGlass
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -44,8 +48,9 @@ internal fun PlayerCornerControls(
 
     Row(
         modifier = Modifier
-            .widthIn(max = PlayerCornerControlSize * maxVisibleControls)
+            .widthIn(max = (PlayerCornerControlSize + 4.dp) * maxVisibleControls)
             .horizontalScroll(scrollState),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         resolvedBindings.forEach { binding ->
             PlayerCornerControlButton(
@@ -66,9 +71,19 @@ internal fun PlayerCornerControlButton(
     binding: PlayerControlBinding,
     onClick: () -> Unit,
 ) {
+    val glassTint = LocalCrystalGlassTint.current
     MiuixIconButton(
         modifier = Modifier
             .size(PlayerCornerControlSize)
+            .crystalGlass(
+                shape = CircleShape,
+                tintColor = glassTint,
+                tintAlpha = 0.42f,
+                highlightAlpha = 0.20f,
+                rimTopAlpha = 0.58f,
+                rimBottomAlpha = 0.16f,
+                elevation = 4.dp,
+            )
             .testTag(binding.cornerTestTag),
         onClick = onClick,
         enabled = binding.isEnabled,

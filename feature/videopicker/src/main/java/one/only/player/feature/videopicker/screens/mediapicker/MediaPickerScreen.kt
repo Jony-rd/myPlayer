@@ -93,6 +93,7 @@ import one.only.player.feature.videopicker.composables.AddToPlaylistDialog
 import one.only.player.feature.videopicker.composables.MediaPickerPathPanel
 import one.only.player.feature.videopicker.composables.MediaPickerPathScope
 import one.only.player.feature.videopicker.composables.ContinueWatchingButton
+import one.only.player.feature.videopicker.composables.WebStreamButton
 import one.only.player.feature.videopicker.composables.LastPlayedFolderRow
 import one.only.player.feature.videopicker.composables.MediaView
 import one.only.player.feature.videopicker.composables.MenuAction
@@ -729,6 +730,35 @@ internal fun MediaPickerScreen(
                                 !selectionManager.isInSelectionMode &&
                                 moveProgress == null
                         }
+                    val showFloatingWebButton = uiState.folderPath == null &&
+                        !isRecycleBinMode &&
+                        !isMoveMode &&
+                        !selectionManager.isInSelectionMode &&
+                        moveProgress == null
+                    if (showFloatingWebButton) {
+                        WebStreamButton(
+                            onClick = {
+                                val webIntent = android.content.Intent().apply {
+                                    setClassName(
+                                        context.packageName,
+                                        "one.only.player.feature.player.web.WebPlayerActivity",
+                                    )
+                                    putExtra(
+                                        "one.only.player.extra.WEB_INITIAL_URL",
+                                        uiState.playerPreferences.lastWebPlayerUrl,
+                                    )
+                                }
+                                runCatching { context.startActivity(webIntent) }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(scaffoldPadding.withBottomFallback())
+                                .padding(
+                                    end = 23.dp,
+                                    bottom = if (continueVideo != null) 88.dp else 18.dp,
+                                ),
+                        )
+                    }
                     if (continueVideo != null) {
                         ContinueWatchingButton(
                             video = continueVideo,

@@ -703,4 +703,26 @@
     <string name="ambience_style_smooth_cinema">Smooth Cinema</string>
     <string name="ambience_brightness">Brightness</string>
     <string name="ambience_brightness_reset">Reset brightness</string>
+    <string name="skip_intro">Skip +85s</string>
+    <string name="skip_intro_chapter">Skip Intro</string>
+    <string name="player_seek_back_10">Rewind 10 seconds</string>
+    <string name="player_seek_forward_10">Forward 10 seconds</string>
+    <string name="web_player">Web</string>
+    <string name="web_player_open_tooltip">Open web stream player</string>
+    <string name="web_player_play_in_player">Play</string>
+    <string name="web_player_streams_title">Select quality</string>
+    <string name="web_player_english_subs_count">%1$d English subtitle(s) ready</string>
+    <string name="web_player_no_subs">No English subtitles detected yet</string>
+    <string name="web_player_adblock_on">AdBlock ON</string>
+    <string name="web_player_adblock_off">AdBlock OFF</string>
+    <string name="web_player_next_episode">Next episode</string>
+    <string name="web_player_url_hint">Enter website URL</string>
+    <string name="web_player_no_stream_yet">Press play on the video first</string>
+    <string name="web_player_close">Close</string>
+    <string name="web_player_refresh">Refresh</string>
+    <string name="web_player_back">Back</string>
+    <string name="web_player_forward">Forward</string>
+    <string name="web_player_go">Go</string>
+    <string name="web_player_auto_quality">Auto (Master stream)</string>
+    <string name="web_player_subtitle_default_hint">Tap a subtitle to select it by default</string>
 </resources>

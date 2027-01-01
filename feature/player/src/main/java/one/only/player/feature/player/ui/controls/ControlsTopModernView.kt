@@ -20,7 +20,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import one.only.player.core.model.PlayerControl
 import one.only.player.core.ui.R
+import androidx.compose.foundation.shape.CircleShape
 import one.only.player.core.ui.designsystem.AppIcons
+import one.only.player.core.ui.designsystem.LocalCrystalGlassTint
+import one.only.player.core.ui.designsystem.crystalGlass
 import one.only.player.core.ui.extensions.copy
 import one.only.player.feature.player.ui.MenuRoute
 import one.only.player.feature.player.ui.PlayerControlBinding
@@ -41,6 +44,7 @@ internal fun ControlsTopModernView(
     onOpenPanel: (MenuRoute) -> Unit,
 ) {
     val systemBarsPadding = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    val glassTint = LocalCrystalGlassTint.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -49,7 +53,16 @@ internal fun ControlsTopModernView(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MiuixIconButton(
-            modifier = Modifier.testTag("btn_back"),
+            modifier = Modifier
+                .size(40.dp)
+                .crystalGlass(
+                    shape = CircleShape,
+                    tintColor = glassTint,
+                    tintAlpha = 0.42f,
+                    highlightAlpha = 0.20f,
+                    elevation = 4.dp,
+                )
+                .testTag("btn_back"),
             onClick = onBackClick,
         ) {
             MiuixIcon(
@@ -77,7 +90,17 @@ internal fun ControlsTopModernView(
             onOpenPanel = onOpenPanel,
         )
         MiuixIconButton(
-            modifier = Modifier.testTag("btn_menu"),
+            modifier = Modifier
+                .padding(start = 4.dp)
+                .size(40.dp)
+                .crystalGlass(
+                    shape = CircleShape,
+                    tintColor = glassTint,
+                    tintAlpha = 0.42f,
+                    highlightAlpha = 0.20f,
+                    elevation = 4.dp,
+                )
+                .testTag("btn_menu"),
             onClick = onMenuClick,
         ) {
             MiuixIcon(

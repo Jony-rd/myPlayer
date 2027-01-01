@@ -291,7 +291,7 @@ class SeekGestureState(
 
     private companion object {
         private const val SEEK_CONFIRMATION_TOLERANCE_MS = 1_000L
-        private const val PREVIEW_SEEK_INTERVAL_MS = 120L
+        private const val PREVIEW_SEEK_INTERVAL_MS = 40L
     }
 }
 

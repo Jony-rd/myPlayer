@@ -761,6 +761,13 @@
             android:windowSoftInputMode="adjustResize"
             tools:targetApi="o" />
 
+        <activity
+            android:name=".web.WebPlayerActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboard|keyboardHidden|navigation"
+            android:exported="false"
+            android:theme="@style/OnlyPlayer"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".service.PlayerService"
             android:exported="true"

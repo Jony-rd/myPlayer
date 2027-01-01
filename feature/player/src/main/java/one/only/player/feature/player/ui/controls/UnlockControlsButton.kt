@@ -1,16 +1,16 @@
 package one.only.player.feature.player.ui.controls
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import one.only.player.core.ui.R
 import one.only.player.core.ui.designsystem.AppIcons
+import one.only.player.core.ui.designsystem.LocalCrystalGlassTint
+import one.only.player.core.ui.designsystem.crystalGlass
 import one.only.player.feature.player.ui.panel.rememberPlayerPanelTokens
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
@@ -25,12 +25,18 @@ internal fun UnlockControlsButton(
     onClick: () -> Unit,
 ) {
     val tokens = rememberPlayerPanelTokens()
+    val glassTint = LocalCrystalGlassTint.current
     MiuixIconButton(
         modifier = modifier
             .size(UnlockControlsButtonSize)
-            .testTag("btn_unlock_controls")
-            .clip(CircleShape)
-            .background(tokens.containerColor),
+            .crystalGlass(
+                shape = CircleShape,
+                tintColor = glassTint,
+                tintAlpha = 0.46f,
+                highlightAlpha = 0.26f,
+                elevation = 8.dp,
+            )
+            .testTag("btn_unlock_controls"),
         onClick = onClick,
     ) {
         MiuixIcon(

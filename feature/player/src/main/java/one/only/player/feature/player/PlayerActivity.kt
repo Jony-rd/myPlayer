@@ -727,10 +727,14 @@ open class PlayerActivity : AppCompatActivity() {
         }
         if (isCurrentItem) {
             val apiSubs = playerApi.getSubs().map { subtitle ->
+                val cleanName = subtitle.name?.takeIf { it.isNotBlank() }
+                val lang = if (cleanName != null && (cleanName.contains("english", ignoreCase = true) || cleanName.contains("sdh", ignoreCase = true) || cleanName.contains("cc", ignoreCase = true))) "en" else null
                 uriToSubtitleConfiguration(
                     uri = subtitle.uri,
                     subtitleEncoding = playerPreferences?.subtitleTextEncoding ?: "",
                     isSelected = subtitle.isSelected,
+                    displayName = cleanName,
+                    language = lang,
                 )
             }
             setSubtitleConfigurations(apiSubs)

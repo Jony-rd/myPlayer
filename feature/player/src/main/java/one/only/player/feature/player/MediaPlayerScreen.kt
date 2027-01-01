@@ -20,6 +20,7 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -153,6 +154,7 @@ import one.only.player.feature.player.state.rememberPictureInPictureState
 import one.only.player.feature.player.state.rememberPlaylistState
 import one.only.player.feature.player.state.rememberRotationState
 import one.only.player.feature.player.state.rememberSeekGestureState
+import one.only.player.feature.player.state.rememberSeekPreviewThumbnailManager
 import one.only.player.feature.player.state.rememberSleepTimerState
 import one.only.player.feature.player.state.rememberTapGestureState
 import one.only.player.feature.player.state.rememberTracksState
@@ -191,7 +193,13 @@ import one.only.player.feature.player.ui.ToggleOptionSelectorContent
 import one.only.player.feature.player.ui.VerticalProgressView
 import one.only.player.feature.player.ui.VideoContentScaleSelectorContent
 import one.only.player.feature.player.ui.VideoInfoContent
+import one.only.player.core.ui.designsystem.DefaultCrystalGlassAccent
+import one.only.player.core.ui.designsystem.DefaultCrystalGlassTint
+import one.only.player.core.ui.designsystem.LocalCrystalGlassAccent
+import one.only.player.core.ui.designsystem.LocalCrystalGlassTint
+import one.only.player.core.ui.designsystem.extractAdaptiveGlassPalette
 import one.only.player.feature.player.ui.controls.ControlsBottomModernView
+import one.only.player.feature.player.ui.controls.ControlsCenterGlassView
 import one.only.player.feature.player.ui.controls.ControlsTopModernView
 import one.only.player.feature.player.ui.controls.UnlockControlsButton
 import one.only.player.feature.player.ui.panel.rememberFloatingPlayerPanelState
@@ -886,8 +894,40 @@ internal fun MediaPlayerScreen(
         onDispose { PlayerDebugCommandBridge.clearHandler(token) }
     }
 
+    val (adaptiveGlassTint, adaptiveGlassAccent) = rememberAdaptiveVideoGlassPalette(
+        isControlsVisible = controlsVisibilityState.isControlsVisible && !controlsVisibilityState.isControlsLocked,
+        isAmbienceEnabled = isAmbienceModeEnabled && player.canRenderAmbienceBackground(),
+        hasRenderedFirstFrame = mediaPresentationState.hasRenderedFirstFrame,
+        videoViewRect = pictureInPictureState.videoViewRect,
+        ambienceFrameProvider = {
+            viewModel.ambienceFrameFor(player.currentAmbienceMediaKey())
+                ?: viewModel.latestAmbienceFrame()
+        },
+        positionMs = mediaPresentationState.position,
+    )
+
+    val activeIntroChapter = remember(chaptersState.chapters, mediaPresentationState.position) {
+        val pos = mediaPresentationState.position
+        chaptersState.chapters.firstOrNull { chapter ->
+            val title = chapter.title?.trim().orEmpty()
+            title.isNotEmpty() &&
+                INTRO_CHAPTER_REGEX.containsMatchIn(title) &&
+                pos in chapter.startTimeMs until chapter.endTimeMs
+        }
+    }
+    val canShowFallbackSkipIntro = mediaPresentationState.duration > SKIP_INTRO_MIN_DURATION_MS &&
+        mediaPresentationState.position in 0L..SKIP_INTRO_VISIBLE_LIMIT_MS
+    val showSkipIntroChip = activeIntroChapter != null || canShowFallbackSkipIntro
+    val skipIntroChipLabel = if (activeIntroChapter != null) {
+        stringResource(coreUiR.string.skip_intro_chapter)
+    } else {
+        stringResource(coreUiR.string.skip_intro)
+    }
+
     CompositionLocalProvider(
         LocalControlsVisibilityState provides controlsVisibilityState,
+        LocalCrystalGlassTint provides adaptiveGlassTint,
+        LocalCrystalGlassAccent provides adaptiveGlassAccent,
     ) {
         Box(modifier = modifier) {
             Box(
@@ -1041,6 +1081,10 @@ internal fun MediaPlayerScreen(
                             }
                         },
                         middleView = {
+                            val hasGestureOverlay = seekGestureState.seekAmount != null ||
+                                videoZoomAndContentScaleState.isZooming ||
+                                videoZoomAndContentScaleState.shouldShowContentScaleIndicator ||
+                                videoZoomAndContentScaleState.shouldShowHorizontalPositionIndicator
                             when {
                                 seekGestureState.seekAmount != null -> InfoView(info = "${seekGestureState.seekAmountFormatted}\n[${seekGestureState.seekToPositionFormated}]")
 
@@ -1051,8 +1095,48 @@ internal fun MediaPlayerScreen(
 
                                 else -> Unit
                             }
+                            AnimatedVisibility(
+                                visible = controlsVisibilityState.isControlsVisible &&
+                                    !controlsVisibilityState.isControlsLocked &&
+                                    !hasGestureOverlay,
+                                enter = fadeIn(tween(140)),
+                                exit = fadeOut(tween(140)),
+                            ) {
+                                ControlsCenterGlassView(
+                                    isPlaying = mediaPresentationState.isPlaying,
+                                    hasPrevious = player.hasPreviousMediaItem(),
+                                    hasNext = player.hasNextMediaItem(),
+                                    onPreviousClick = {
+                                        controlsVisibilityState.showControls()
+                                        player.seekToPrevious()
+                                    },
+                                    onRewind10Click = {
+                                        controlsVisibilityState.showControls()
+                                        val targetMs = (mediaPresentationState.position - 10_000L).coerceAtLeast(0L)
+                                        player.seekTo(targetMs)
+                                    },
+                                    onPlayPauseClick = {
+                                        controlsVisibilityState.showControls()
+                                        if (player.isPlaying) player.pause() else player.play()
+                                    },
+                                    onForward10Click = {
+                                        controlsVisibilityState.showControls()
+                                        val maxMs = mediaPresentationState.duration.coerceAtLeast(0L)
+                                        val targetMs = (mediaPresentationState.position + 10_000L).coerceAtMost(maxMs)
+                                        player.seekTo(targetMs)
+                                    },
+                                    onNextClick = {
+                                        controlsVisibilityState.showControls()
+                                        player.seekToNext()
+                                    },
+                                )
+                            }
                         },
                         bottomView = {
+                            val previewThumbnailManager = rememberSeekPreviewThumbnailManager(
+                                mediaUri = player.currentMediaItem?.localConfiguration?.uri,
+                                durationMs = mediaPresentationState.duration,
+                            )
                             AnimatedVisibility(
                                 visible = controlsVisibilityState.isControlsVisible && !controlsVisibilityState.isControlsLocked,
                                 enter = fadeIn(),
@@ -1061,14 +1145,16 @@ internal fun MediaPlayerScreen(
                                 ControlsBottomModernView(
                                     mediaPresentationState = mediaPresentationState,
                                     pendingSeekPosition = seekGestureState.pendingSeekPosition,
-                                    isPlaying = mediaPresentationState.isPlaying,
-                                    hasPrevious = player.hasPreviousMediaItem(),
-                                    hasNext = player.hasNextMediaItem(),
-                                    onPlayPauseClick = {
-                                        if (player.isPlaying) player.pause() else player.play()
+                                    previewBitmap = previewThumbnailManager.previewBitmap,
+                                    onPreviewSeek = previewThumbnailManager::requestThumbnail,
+                                    showSkipIntro = showSkipIntroChip,
+                                    skipIntroLabel = skipIntroChipLabel,
+                                    onSkipIntroClick = {
+                                        val maxMs = mediaPresentationState.duration.coerceAtLeast(0L)
+                                        val targetMs = activeIntroChapter?.endTimeMs?.coerceAtMost(maxMs)
+                                            ?: (mediaPresentationState.position + 85_000L).coerceAtMost(maxMs)
+                                        player.seekTo(targetMs)
                                     },
-                                    onPreviousClick = { player.seekToPrevious() },
-                                    onNextClick = { player.seekToNext() },
                                     bottomRightControls = playerPreferences.playerControls(PlayerControlSlot.BOTTOM_RIGHT),
                                     bindings = controlBindings,
                                     maxVisibleControls = cornerControlsCapacity.bottomRight,
@@ -2399,4 +2485,69 @@ fun PlayerControlsView(
 
         middleView()
     }
+}
+
+
+private const val SKIP_INTRO_VISIBLE_LIMIT_MS = 600_000L // First 10 min covers cold opens before the intro
+private const val SKIP_INTRO_MIN_DURATION_MS = 180_000L
+private const val GLASS_TINT_SAMPLE_INTERVAL_MS = 450L
+private val INTRO_CHAPTER_REGEX = Regex("intro|opening|theme|title sequence|\\bop\\b", RegexOption.IGNORE_CASE)
+
+@Composable
+private fun rememberAdaptiveVideoGlassPalette(
+    isControlsVisible: Boolean,
+    isAmbienceEnabled: Boolean,
+    hasRenderedFirstFrame: Boolean,
+    videoViewRect: AndroidRect?,
+    ambienceFrameProvider: () -> Bitmap?,
+    positionMs: Long,
+): Pair<Color, Color> {
+    val rootView = LocalView.current
+    val context = LocalContext.current
+    val window = remember(context) { context.findActivity()?.window }
+    var targetTint by remember { mutableStateOf(DefaultCrystalGlassTint) }
+    var targetAccent by remember { mutableStateOf(DefaultCrystalGlassAccent) }
+
+    LaunchedEffect(isControlsVisible, isAmbienceEnabled, hasRenderedFirstFrame, videoViewRect, positionMs / 500L) {
+        if (!isControlsVisible || !hasRenderedFirstFrame) return@LaunchedEffect
+        if (isAmbienceEnabled) {
+            val cached = ambienceFrameProvider()
+            if (cached != null && !cached.isRecycled) {
+                val (tint, accent) = extractAdaptiveGlassPalette(cached)
+                targetTint = tint
+                targetAccent = accent
+                return@LaunchedEffect
+            }
+        }
+        val captureRect = videoViewRect?.coerceToWindowBounds(rootView) ?: return@LaunchedEffect
+        val result = capturePlayerFrame(
+            rootView = rootView,
+            window = window,
+            sourceRect = captureRect,
+        )
+        if (result is AmbienceFrameCaptureResult.Success) {
+            try {
+                val (tint, accent) = extractAdaptiveGlassPalette(result.bitmap)
+                targetTint = tint
+                targetAccent = accent
+            } finally {
+                if (!result.bitmap.isRecycled) {
+                    result.bitmap.recycle()
+                }
+            }
+        }
+        delay(GLASS_TINT_SAMPLE_INTERVAL_MS)
+    }
+
+    val smoothTint by animateColorAsState(
+        targetValue = targetTint,
+        animationSpec = tween(durationMillis = 650),
+        label = "adaptive_glass_tint",
+    )
+    val smoothAccent by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = tween(durationMillis = 650),
+        label = "adaptive_glass_accent",
+    )
+    return smoothTint to smoothAccent
 }

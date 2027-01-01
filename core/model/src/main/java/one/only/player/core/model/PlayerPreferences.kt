@@ -17,6 +17,8 @@ data class PlayerPreferences(
     val playerVideoHorizontalPosition: VideoHorizontalPosition = VideoHorizontalPosition.CENTER,
     val ambienceModeStyle: AmbienceModeStyle = AmbienceModeStyle.INSTANT_VIVID,
     val ambienceModeBrightness: Float = DEFAULT_AMBIENCE_MODE_BRIGHTNESS,
+    val lastWebPlayerUrl: String = DEFAULT_WEB_PLAYER_URL,
+    val lastWebPlayerTitle: String = "",
     val defaultPlaybackSpeed: Float = 1.0f,
     val shouldApplyVideoFilters: Boolean = false,
     val videoBrightness: Float = DEFAULT_VIDEO_BRIGHTNESS,
@@ -106,6 +108,7 @@ data class PlayerPreferences(
         const val DEFAULT_AMBIENCE_MODE_BRIGHTNESS = 1.0f
         const val MIN_AMBIENCE_MODE_BRIGHTNESS = 0.15f
         const val MAX_AMBIENCE_MODE_BRIGHTNESS = 1.50f
+        const val DEFAULT_WEB_PLAYER_URL = "https://fli.cx/title/tt7772588/"
         const val DEFAULT_VIDEO_BRIGHTNESS = 0f
         const val MIN_VIDEO_BRIGHTNESS = -1f
         const val MAX_VIDEO_BRIGHTNESS = 1f
