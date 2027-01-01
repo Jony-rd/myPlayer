@@ -127,6 +127,7 @@ internal object WebAdBlocker {
         "yandex.ru",
         "mc.yandex.ru",
         "an.yandex.ru",
+        "web3shuld.blog",
     )
 
     private val blockedPathPatterns = listOf(
@@ -211,7 +212,7 @@ internal object WebAdBlocker {
         val targetRoot = getRootDomain(host)
         val currentRoot = getRootDomain(currentHost)
         if (currentRoot != null && targetRoot != null && targetRoot != currentRoot) {
-            if (suspiciousRedirectTlds.any { host.endsWith(it) }) {
+            if (suspiciousRedirectTlds.any { host.endsWith(it) } || looksLikeAdRedirectUrl(target.toString())) {
                 return true
             }
         }
@@ -225,6 +226,18 @@ internal object WebAdBlocker {
         val targetRoot = getRootDomain(targetHost) ?: return false
         val currentRoot = getRootDomain(currentHost) ?: return false
         return targetRoot != currentRoot
+    }
+
+    fun looksLikeAdRedirectUrl(rawUrl: String?): Boolean {
+        val url = rawUrl?.lowercase() ?: return false
+        return url.contains("click_id=") ||
+            url.contains("clickid=") ||
+            url.contains("zoneid=") ||
+            url.contains("bannerid=") ||
+            url.contains("subid=") ||
+            url.contains("index.php?key=") ||
+            url.contains("popunder") ||
+            url.contains("/trk?")
     }
 
     fun getRootDomain(rawHost: String?): String? {

@@ -9,11 +9,13 @@ import android.os.Bundle
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -35,13 +37,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.rememberScrollState
@@ -63,6 +65,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
@@ -73,6 +78,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
@@ -128,6 +134,7 @@ class WebPlayerActivity : ComponentActivity() {
     @Volatile
     private var latestAdBlockEnabled: Boolean = true
     private var pageProgress by mutableIntStateOf(0)
+    private var pageLoadError by mutableStateOf<String?>(null)
     private var canGoBack by mutableStateOf(false)
     private var canGoForward by mutableStateOf(false)
     private var showStreamSheet by mutableStateOf(false)
@@ -157,11 +164,22 @@ class WebPlayerActivity : ComponentActivity() {
             ?: PlayerPreferences.DEFAULT_WEB_PLAYER_URL
         loadCustomBlockedDomains()
         loadSavedSites()
-        initialSafeUrl = initialUrl
-        WebAdBlocker.getRootDomain(runCatching { Uri.parse(initialUrl).host }.getOrNull())
+        val safeInitialUrl = if (
+            WebAdBlocker.shouldBlock(runCatching { Uri.parse(initialUrl) }.getOrNull(), customBlockedDomains) ||
+            WebAdBlocker.looksLikeAdRedirectUrl(initialUrl)
+        ) {
+            PlayerPreferences.DEFAULT_WEB_PLAYER_URL
+        } else {
+            initialUrl
+        }
+        initialSafeUrl = safeInitialUrl
+        WebAdBlocker.getRootDomain(runCatching { Uri.parse(safeInitialUrl).host }.getOrNull())
             ?.let(sessionAllowedRoots::add)
-        currentUrl = initialUrl
-        latestPageUrl = initialUrl
+        currentUrl = safeInitialUrl
+        latestPageUrl = safeInitialUrl
+        if (safeInitialUrl != initialUrl) {
+            saveLastPage(safeInitialUrl, null)
+        }
 
         setContent {
             val focusManager = LocalFocusManager.current
@@ -174,17 +192,23 @@ class WebPlayerActivity : ComponentActivity() {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF0A0A0D)),
+                    .background(Color(0xFF121218)),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(WindowInsets.systemBars.asPaddingValues()),
+                        .navigationBarsPadding()
+                        .imePadding(),
                 ) {
+                    // Solid elevated toolbar (zIndex + shadow guarantees it always draws above WebView on HyperOS/Android)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                            .zIndex(20f)
+                            .shadow(elevation = 8.dp)
+                            .background(Color(0xFF181820))
+                            .statusBarsPadding()
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -221,14 +245,9 @@ class WebPlayerActivity : ComponentActivity() {
                             modifier = Modifier
                                 .weight(1f)
                                 .height(34.dp)
-                                .crystalGlass(
-                                    shape = RoundedCornerShape(17.dp),
-                                    tintAlpha = 0.45f,
-                                    highlightAlpha = 0.14f,
-                                    rimTopAlpha = 0.48f,
-                                    rimBottomAlpha = 0.14f,
-                                    elevation = 4.dp,
-                                )
+                                .clip(RoundedCornerShape(17.dp))
+                                .background(Color(0xFF282834))
+                                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(17.dp))
                                 .padding(horizontal = 10.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
@@ -331,21 +350,93 @@ class WebPlayerActivity : ComponentActivity() {
                         )
                     }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clipToBounds()
+                            .zIndex(0f),
+                    ) {
                         AndroidView(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clipToBounds(),
                             factory = { ctx ->
-                                createConfiguredWebView(ctx, initialUrl).also {
+                                val wv = createConfiguredWebView(ctx, safeInitialUrl).also {
                                     activeWebView = it
+                                }
+                                FrameLayout(ctx).apply {
+                                    clipChildren = true
+                                    clipToPadding = true
+                                    setBackgroundColor(android.graphics.Color.parseColor("#121218"))
+                                    addView(
+                                        wv,
+                                        FrameLayout.LayoutParams(
+                                            FrameLayout.LayoutParams.MATCH_PARENT,
+                                            FrameLayout.LayoutParams.MATCH_PARENT,
+                                        ),
+                                    )
                                 }
                             },
                         )
+
+                        pageLoadError?.let { errText ->
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .padding(horizontal = 24.dp)
+                                    .zIndex(12f)
+                                    .crystalGlass(
+                                        shape = RoundedCornerShape(20.dp),
+                                        tintAlpha = 0.78f,
+                                        highlightAlpha = 0.22f,
+                                        elevation = 10.dp,
+                                    )
+                                    .padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = errText,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color.White.copy(alpha = 0.14f))
+                                            .clickable {
+                                                pageLoadError = null
+                                                activeWebView?.reload()
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                                    ) {
+                                        Text(text = stringResource(R.string.web_player_refresh), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF39D98A).copy(alpha = 0.25f))
+                                            .clickable {
+                                                pageLoadError = null
+                                                navigateTo(PlayerPreferences.DEFAULT_WEB_PLAYER_URL)
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                                    ) {
+                                        Text(text = "fli.cx", color = Color(0xFF9DF7BD), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
 
                         val streamCount = detectedStreams.size
                         val subCount = detectedSubtitles.size
                         Row(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
+                                .zIndex(15f)
                                 .padding(end = 16.dp, bottom = 18.dp)
                                 .crystalGlass(
                                     shape = CircleShape,
@@ -416,6 +507,7 @@ class WebPlayerActivity : ComponentActivity() {
                 }
 
                 AnimatedVisibility(
+                    modifier = Modifier.zIndex(50f),
                     visible = showStreamSheet,
                     enter = fadeIn(),
                     exit = fadeOut(),
@@ -600,6 +692,7 @@ class WebPlayerActivity : ComponentActivity() {
                 }
 
                 AnimatedVisibility(
+                    modifier = Modifier.zIndex(60f),
                     visible = pendingRedirectUrl != null,
                     enter = fadeIn(),
                     exit = fadeOut(),
@@ -743,6 +836,7 @@ class WebPlayerActivity : ComponentActivity() {
                     }
                 }
                 AnimatedVisibility(
+                    modifier = Modifier.zIndex(50f),
                     visible = showBookmarksSheet,
                     enter = fadeIn(),
                     exit = fadeOut(),
@@ -1021,6 +1115,7 @@ class WebPlayerActivity : ComponentActivity() {
         userInitiatedUrl = normalized
         saveLastPage(normalized, null)
         pendingRedirectUrl = null
+        pageLoadError = null
         detectedStreams.clear()
         detectedSubtitles.clear()
         selectedDefaultSubUrl = null
@@ -1304,7 +1399,7 @@ class WebPlayerActivity : ComponentActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
-        setBackgroundColor(android.graphics.Color.BLACK)
+        setBackgroundColor(android.graphics.Color.parseColor("#121218"))
 
         val defaultUa = settings.userAgentString.orEmpty()
         val chromeLikeUa = defaultUa.replace("; wv)", ")").replace("Version/4.0 ", "")
@@ -1500,6 +1595,7 @@ class WebPlayerActivity : ComponentActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                pageLoadError = null
                 if (!url.isNullOrBlank()) {
                     currentUrl = url
                     latestPageUrl = url
@@ -1514,6 +1610,18 @@ class WebPlayerActivity : ComponentActivity() {
                 canGoForward = view?.canGoForward() == true
                 saveLastPage(url, view?.title)
                 view?.evaluateJavascript(PASSIVE_OBSERVER_JS, null)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    pageLoadError = error?.description?.toString()?.takeIf { it.isNotBlank() }
+                        ?: "Page failed to load"
+                }
             }
         }
 
