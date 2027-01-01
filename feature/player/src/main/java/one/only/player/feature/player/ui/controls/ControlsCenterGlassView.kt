@@ -31,6 +31,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import one.only.player.core.ui.R
 import one.only.player.core.ui.designsystem.AppIcons
+import one.only.player.core.ui.designsystem.LocalCrystalGlassClarity
 import one.only.player.core.ui.designsystem.LocalCrystalGlassTint
 import one.only.player.core.ui.designsystem.crystalGlass
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
@@ -54,6 +55,7 @@ internal fun ControlsCenterGlassView(
     modifier: Modifier = Modifier,
 ) {
     val glassTint = LocalCrystalGlassTint.current
+    val glassClarity = LocalCrystalGlassClarity.current
 
     Row(
         modifier = modifier,
@@ -66,6 +68,7 @@ internal fun ControlsCenterGlassView(
                 .crystalGlass(
                     shape = CircleShape,
                     tintColor = glassTint,
+                clarity = glassClarity,
                     tintAlpha = if (hasPrevious) 0.44f else 0.24f,
                     highlightAlpha = if (hasPrevious) 0.24f else 0.10f,
                     rimTopAlpha = if (hasPrevious) 0.68f else 0.30f,
@@ -87,6 +90,7 @@ internal fun ControlsCenterGlassView(
         SeekTenGlassButton(
             isForward = false,
             glassTint = glassTint,
+            glassClarity = glassClarity,
             label = stringResource(R.string.player_seek_back_10),
             onClick = onRewind10Click,
             modifier = Modifier.testTag("btn_rewind_10_center"),
@@ -98,6 +102,7 @@ internal fun ControlsCenterGlassView(
                 .crystalGlass(
                     shape = CircleShape,
                     tintColor = glassTint,
+                    clarity = glassClarity,
                     tintAlpha = 0.50f,
                     highlightAlpha = 0.30f,
                     rimTopAlpha = 0.80f,
@@ -126,6 +131,7 @@ internal fun ControlsCenterGlassView(
         SeekTenGlassButton(
             isForward = true,
             glassTint = glassTint,
+            glassClarity = glassClarity,
             label = stringResource(R.string.player_seek_forward_10),
             onClick = onForward10Click,
             modifier = Modifier.testTag("btn_forward_10_center"),
@@ -137,6 +143,7 @@ internal fun ControlsCenterGlassView(
                 .crystalGlass(
                     shape = CircleShape,
                     tintColor = glassTint,
+                    clarity = glassClarity,
                     tintAlpha = if (hasNext) 0.44f else 0.24f,
                     highlightAlpha = if (hasNext) 0.24f else 0.10f,
                     rimTopAlpha = if (hasNext) 0.68f else 0.30f,
@@ -161,6 +168,7 @@ internal fun ControlsCenterGlassView(
 private fun SeekTenGlassButton(
     isForward: Boolean,
     glassTint: Color,
+    glassClarity: Float,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -171,6 +179,7 @@ private fun SeekTenGlassButton(
             .crystalGlass(
                 shape = CircleShape,
                 tintColor = glassTint,
+                clarity = glassClarity,
                 tintAlpha = 0.44f,
                 highlightAlpha = 0.24f,
                 rimTopAlpha = 0.68f,

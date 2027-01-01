@@ -22,6 +22,7 @@ import one.only.player.core.model.PlayerControl
 import one.only.player.core.ui.R
 import androidx.compose.foundation.shape.CircleShape
 import one.only.player.core.ui.designsystem.AppIcons
+import one.only.player.core.ui.designsystem.LocalCrystalGlassClarity
 import one.only.player.core.ui.designsystem.LocalCrystalGlassTint
 import one.only.player.core.ui.designsystem.crystalGlass
 import one.only.player.core.ui.extensions.copy
@@ -45,6 +46,7 @@ internal fun ControlsTopModernView(
 ) {
     val systemBarsPadding = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
     val glassTint = LocalCrystalGlassTint.current
+    val glassClarity = LocalCrystalGlassClarity.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -58,6 +60,7 @@ internal fun ControlsTopModernView(
                 .crystalGlass(
                     shape = CircleShape,
                     tintColor = glassTint,
+                    clarity = glassClarity,
                     tintAlpha = 0.42f,
                     highlightAlpha = 0.20f,
                     elevation = 4.dp,
@@ -96,6 +99,7 @@ internal fun ControlsTopModernView(
                 .crystalGlass(
                     shape = CircleShape,
                     tintColor = glassTint,
+                    clarity = glassClarity,
                     tintAlpha = 0.42f,
                     highlightAlpha = 0.20f,
                     elevation = 4.dp,

@@ -276,6 +276,18 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    fun updateCrystalGlassClarity(clarity: Float) {
+        val clamped = clarity.coerceIn(
+            PlayerPreferences.MIN_CRYSTAL_GLASS_CLARITY,
+            PlayerPreferences.MAX_CRYSTAL_GLASS_CLARITY,
+        )
+        viewModelScope.launch {
+            preferencesRepository.updatePlayerPreferences {
+                it.copy(crystalGlassClarity = clamped)
+            }
+        }
+    }
+
     fun updateDecoderPriority(decoderPriority: DecoderPriority) {
         viewModelScope.launch {
             preferencesRepository.updatePlayerPreferences {

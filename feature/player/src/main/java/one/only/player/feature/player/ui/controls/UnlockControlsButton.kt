@@ -9,6 +9,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import one.only.player.core.ui.R
 import one.only.player.core.ui.designsystem.AppIcons
+import one.only.player.core.ui.designsystem.LocalCrystalGlassClarity
 import one.only.player.core.ui.designsystem.LocalCrystalGlassTint
 import one.only.player.core.ui.designsystem.crystalGlass
 import one.only.player.feature.player.ui.panel.rememberPlayerPanelTokens
@@ -26,12 +27,14 @@ internal fun UnlockControlsButton(
 ) {
     val tokens = rememberPlayerPanelTokens()
     val glassTint = LocalCrystalGlassTint.current
+    val glassClarity = LocalCrystalGlassClarity.current
     MiuixIconButton(
         modifier = modifier
             .size(UnlockControlsButtonSize)
             .crystalGlass(
                 shape = CircleShape,
                 tintColor = glassTint,
+                clarity = glassClarity,
                 tintAlpha = 0.46f,
                 highlightAlpha = 0.26f,
                 elevation = 8.dp,

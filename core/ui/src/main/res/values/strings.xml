@@ -703,6 +703,8 @@
     <string name="ambience_style_smooth_cinema">Smooth Cinema</string>
     <string name="ambience_brightness">Brightness</string>
     <string name="ambience_brightness_reset">Reset brightness</string>
+    <string name="glass_clarity">Glass clarity</string>
+    <string name="glass_clarity_reset">Reset glass clarity</string>
     <string name="skip_intro">Skip +85s</string>
     <string name="skip_intro_chapter">Skip Intro</string>
     <string name="player_seek_back_10">Rewind 10 seconds</string>

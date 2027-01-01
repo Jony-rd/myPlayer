@@ -64,6 +64,7 @@ import one.only.player.core.model.PlayerControl
 import one.only.player.core.ui.R
 import one.only.player.core.ui.designsystem.AppIcons
 import one.only.player.core.ui.designsystem.LocalCrystalGlassAccent
+import one.only.player.core.ui.designsystem.LocalCrystalGlassClarity
 import one.only.player.core.ui.designsystem.LocalCrystalGlassTint
 import one.only.player.core.ui.designsystem.crystalGlass
 import one.only.player.feature.player.LocalControlsVisibilityState
@@ -98,6 +99,7 @@ internal fun ControlsBottomModernView(
     val controlsVisibilityState = LocalControlsVisibilityState.current
     val glassTint = LocalCrystalGlassTint.current
     val glassAccent = LocalCrystalGlassAccent.current
+    val glassClarity = LocalCrystalGlassClarity.current
     val displayedPosition = pendingSeekPosition ?: mediaPresentationState.position
     val displayedPendingPosition = (mediaPresentationState.duration - displayedPosition).coerceAtLeast(0L)
     var isScrubbingSeekbar by remember { mutableStateOf(false) }
@@ -126,6 +128,7 @@ internal fun ControlsBottomModernView(
                 durationMs = mediaPresentationState.duration,
                 bitmap = previewBitmap,
                 glassTint = glassTint,
+                glassClarity = glassClarity,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp),
@@ -145,6 +148,7 @@ internal fun ControlsBottomModernView(
                     .crystalGlass(
                         shape = CircleShape,
                         tintColor = glassTint,
+                    clarity = glassClarity,
                         tintAlpha = 0.44f,
                         highlightAlpha = 0.22f,
                         rimTopAlpha = 0.65f,
@@ -189,6 +193,7 @@ internal fun ControlsBottomModernView(
                         .crystalGlass(
                             shape = CircleShape,
                             tintColor = glassTint,
+                    clarity = glassClarity,
                             tintAlpha = 0.48f,
                             highlightAlpha = 0.28f,
                             rimTopAlpha = 0.76f,
@@ -232,6 +237,7 @@ internal fun ControlsBottomModernView(
             duration = mediaPresentationState.duration.toFloat(),
             glassTint = glassTint,
             glassAccent = glassAccent,
+            glassClarity = glassClarity,
             isScrubbing = isScrubbingSeekbar,
             onSeek = { newPos ->
                 val posMs = newPos.toLong().coerceIn(0L, mediaPresentationState.duration.coerceAtLeast(0L))
@@ -271,6 +277,7 @@ private fun SeekPreviewPopup(
     durationMs: Long,
     bitmap: Bitmap?,
     glassTint: Color,
+    glassClarity: Float,
     modifier: Modifier = Modifier,
 ) {
     val cardWidth = if (bitmap != null && !bitmap.isRecycled) 158.dp else 106.dp
@@ -302,6 +309,7 @@ private fun SeekPreviewPopup(
                 .crystalGlass(
                     shape = cardShape,
                     tintColor = glassTint,
+                    clarity = glassClarity,
                     tintAlpha = 0.56f,
                     highlightAlpha = 0.24f,
                     rimTopAlpha = 0.74f,
@@ -362,6 +370,7 @@ private fun ModernGlassSeekbar(
     duration: Float,
     glassTint: Color,
     glassAccent: Color,
+    glassClarity: Float,
     isScrubbing: Boolean,
     onSeek: (Float) -> Unit,
     onSeekFinished: () -> Unit,
@@ -419,9 +428,9 @@ private fun ModernGlassSeekbar(
                         .background(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.22f),
-                                    glassTint.copy(alpha = 0.42f),
-                                    Color.Black.copy(alpha = 0.34f),
+                                    Color.White.copy(alpha = (0.10f + (1f - glassClarity.coerceIn(0f, 1f)) * 0.28f)),
+                                    glassTint.copy(alpha = (0.08f + (1f - glassClarity.coerceIn(0f, 1f)) * 0.56f)),
+                                    Color.Black.copy(alpha = (0.08f + (1f - glassClarity.coerceIn(0f, 1f)) * 0.46f)),
                                 ),
                             ),
                         )

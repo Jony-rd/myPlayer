@@ -196,6 +196,7 @@ import one.only.player.feature.player.ui.VideoInfoContent
 import one.only.player.core.ui.designsystem.DefaultCrystalGlassAccent
 import one.only.player.core.ui.designsystem.DefaultCrystalGlassTint
 import one.only.player.core.ui.designsystem.LocalCrystalGlassAccent
+import one.only.player.core.ui.designsystem.LocalCrystalGlassClarity
 import one.only.player.core.ui.designsystem.LocalCrystalGlassTint
 import one.only.player.core.ui.designsystem.extractAdaptiveGlassPalette
 import one.only.player.feature.player.ui.controls.ControlsBottomModernView
@@ -915,19 +916,15 @@ internal fun MediaPlayerScreen(
                 pos in chapter.startTimeMs until chapter.endTimeMs
         }
     }
-    val canShowFallbackSkipIntro = mediaPresentationState.duration > SKIP_INTRO_MIN_DURATION_MS &&
-        mediaPresentationState.position in 0L..SKIP_INTRO_VISIBLE_LIMIT_MS
-    val showSkipIntroChip = activeIntroChapter != null || canShowFallbackSkipIntro
-    val skipIntroChipLabel = if (activeIntroChapter != null) {
-        stringResource(coreUiR.string.skip_intro_chapter)
-    } else {
-        stringResource(coreUiR.string.skip_intro)
-    }
+    // Only show Skip Intro when the video file actually confirms an intro chapter
+    val showSkipIntroChip = activeIntroChapter != null
+    val skipIntroChipLabel = stringResource(coreUiR.string.skip_intro_chapter)
 
     CompositionLocalProvider(
         LocalControlsVisibilityState provides controlsVisibilityState,
         LocalCrystalGlassTint provides adaptiveGlassTint,
         LocalCrystalGlassAccent provides adaptiveGlassAccent,
+        LocalCrystalGlassClarity provides playerPreferences.crystalGlassClarity,
     ) {
         Box(modifier = modifier) {
             Box(
@@ -1150,10 +1147,9 @@ internal fun MediaPlayerScreen(
                                     showSkipIntro = showSkipIntroChip,
                                     skipIntroLabel = skipIntroChipLabel,
                                     onSkipIntroClick = {
+                                        val chapterEndMs = activeIntroChapter?.endTimeMs ?: return@ControlsBottomModernView
                                         val maxMs = mediaPresentationState.duration.coerceAtLeast(0L)
-                                        val targetMs = activeIntroChapter?.endTimeMs?.coerceAtMost(maxMs)
-                                            ?: (mediaPresentationState.position + 85_000L).coerceAtMost(maxMs)
-                                        player.seekTo(targetMs)
+                                        player.seekTo(chapterEndMs.coerceAtMost(maxMs))
                                     },
                                     bottomRightControls = playerPreferences.playerControls(PlayerControlSlot.BOTTOM_RIGHT),
                                     bindings = controlBindings,
@@ -1288,6 +1284,7 @@ internal fun MediaPlayerScreen(
                         isEnabled = isAmbienceModeEnabled,
                         selectedStyle = playerPreferences.ambienceModeStyle,
                         brightness = playerPreferences.ambienceModeBrightness,
+                        glassClarity = playerPreferences.crystalGlassClarity,
                         onSelectOff = {
                             setAmbienceModeEnabled(
                                 isEnabled = false,
@@ -1304,6 +1301,10 @@ internal fun MediaPlayerScreen(
                         onBrightnessChange = viewModel::updateAmbienceModeBrightness,
                         onResetBrightness = {
                             viewModel.updateAmbienceModeBrightness(PlayerPreferences.DEFAULT_AMBIENCE_MODE_BRIGHTNESS)
+                        },
+                        onGlassClarityChange = viewModel::updateCrystalGlassClarity,
+                        onResetGlassClarity = {
+                            viewModel.updateCrystalGlassClarity(PlayerPreferences.DEFAULT_CRYSTAL_GLASS_CLARITY)
                         },
                         onDismiss = ::dismissOverlay,
                     )
@@ -2488,8 +2489,6 @@ fun PlayerControlsView(
 }
 
 
-private const val SKIP_INTRO_VISIBLE_LIMIT_MS = 600_000L // First 10 min covers cold opens before the intro
-private const val SKIP_INTRO_MIN_DURATION_MS = 180_000L
 private const val GLASS_TINT_SAMPLE_INTERVAL_MS = 450L
 private val INTRO_CHAPTER_REGEX = Regex("intro|opening|theme|title sequence|\\bop\\b", RegexOption.IGNORE_CASE)
 

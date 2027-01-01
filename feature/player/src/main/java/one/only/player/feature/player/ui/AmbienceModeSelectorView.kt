@@ -40,10 +40,13 @@ internal fun AmbienceModeSelectorContent(
     isEnabled: Boolean,
     selectedStyle: AmbienceModeStyle,
     brightness: Float,
+    glassClarity: Float,
     onSelectOff: () -> Unit,
     onSelectStyle: (AmbienceModeStyle) -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onResetBrightness: () -> Unit,
+    onGlassClarityChange: (Float) -> Unit,
+    onResetGlassClarity: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val tokens = rememberPlayerPanelTokens()
@@ -53,6 +56,11 @@ internal fun AmbienceModeSelectorContent(
         PlayerPreferences.MAX_AMBIENCE_MODE_BRIGHTNESS,
     )
     val brightnessPercent = (safeBrightness * 100f).roundToInt()
+    val safeClarity = glassClarity.coerceIn(
+        PlayerPreferences.MIN_CRYSTAL_GLASS_CLARITY,
+        PlayerPreferences.MAX_CRYSTAL_GLASS_CLARITY,
+    )
+    val clarityPercent = (safeClarity * 100f).roundToInt()
 
     PanelOptionList(
         modifier = Modifier
@@ -143,6 +151,68 @@ internal fun AmbienceModeSelectorContent(
                     MiuixIcon(
                         painter = painterResource(R.drawable.ic_reset),
                         contentDescription = stringResource(R.string.ambience_brightness_reset),
+                        tint = tokens.contentColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp, start = 4.dp, end = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MiuixText(
+                    text = stringResource(R.string.glass_clarity),
+                    style = MiuixTheme.textStyles.body2,
+                    color = tokens.contentColor,
+                )
+                MiuixText(
+                    text = "$clarityPercent%",
+                    style = MiuixTheme.textStyles.body2,
+                    color = tokens.secondaryContentColor,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PanelSlider(
+                    value = safeClarity,
+                    valueRange = PlayerPreferences.MIN_CRYSTAL_GLASS_CLARITY..PlayerPreferences.MAX_CRYSTAL_GLASS_CLARITY,
+                    onValueChange = { rawValue ->
+                        val snapped = ((rawValue * 20f).roundToInt() / 20f).coerceIn(
+                            PlayerPreferences.MIN_CRYSTAL_GLASS_CLARITY,
+                            PlayerPreferences.MAX_CRYSTAL_GLASS_CLARITY,
+                        )
+                        if (snapped != safeClarity) {
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onGlassClarityChange(snapped)
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("slider_glass_clarity"),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(tokens.itemColor)
+                        .clickable(onClick = onResetGlassClarity)
+                        .testTag("btn_glass_clarity_reset"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MiuixIcon(
+                        painter = painterResource(R.drawable.ic_reset),
+                        contentDescription = stringResource(R.string.glass_clarity_reset),
                         tint = tokens.contentColor,
                         modifier = Modifier.size(18.dp),
                     )

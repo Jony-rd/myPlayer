@@ -24,6 +24,9 @@ val LocalCrystalGlassTint = compositionLocalOf { DefaultCrystalGlassTint }
 /** Luminous accent matching the current video palette (used for the active crystal-glass seekbar fill). */
 val LocalCrystalGlassAccent = compositionLocalOf { DefaultCrystalGlassAccent }
 
+/** User-adjustable glass clarity: 0.0 = frosted / richly tinted, 1.0 = ultra-clear crystal glass. */
+val LocalCrystalGlassClarity = compositionLocalOf { 0.55f }
+
 /**
  * Shared crystal-clear raised glass surface matching the Continue Watching button and adaptive
  * video-tinted frosted controls: translucent video-tinted body, soft top-down specular sheen,
@@ -38,10 +41,16 @@ fun Modifier.crystalGlass(
     rimBottomAlpha: Float = 0.18f,
     borderWidth: Dp = 1.dp,
     elevation: Dp = 8.dp,
+    clarity: Float = 0.55f,
 ): Modifier {
-    val topSheen = lerp(Color.White, tintColor, 0.22f).copy(alpha = highlightAlpha)
-    val midGlass = tintColor.copy(alpha = (tintAlpha * 0.78f).coerceIn(0.14f, 0.88f))
-    val bottomGlass = lerp(tintColor, Color.Black, 0.25f).copy(alpha = tintAlpha.coerceIn(0.18f, 0.92f))
+    val frostFactor = 1f - clarity.coerceIn(0f, 1f)
+    val tintScale = 0.14f + frostFactor * 1.45f
+    val highlightScale = 0.45f + frostFactor * 0.90f
+    val scaledTint = (tintAlpha * tintScale).coerceIn(0.04f, 0.88f)
+    val scaledHighlight = (highlightAlpha * highlightScale).coerceIn(0.06f, 0.48f)
+    val topSheen = lerp(Color.White, tintColor, 0.22f).copy(alpha = scaledHighlight)
+    val midGlass = tintColor.copy(alpha = (scaledTint * 0.78f).coerceIn(0.03f, 0.84f))
+    val bottomGlass = lerp(tintColor, Color.Black, 0.25f).copy(alpha = scaledTint)
     return this
         .shadow(elevation = elevation, shape = shape, clip = false)
         .clip(shape)

@@ -4,6 +4,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.CircleShape
+import one.only.player.core.ui.designsystem.LocalCrystalGlassClarity
 import one.only.player.core.ui.designsystem.LocalCrystalGlassTint
 import one.only.player.core.ui.designsystem.crystalGlass
 import androidx.compose.foundation.layout.size
@@ -72,12 +73,14 @@ internal fun PlayerCornerControlButton(
     onClick: () -> Unit,
 ) {
     val glassTint = LocalCrystalGlassTint.current
+    val glassClarity = LocalCrystalGlassClarity.current
     MiuixIconButton(
         modifier = Modifier
             .size(PlayerCornerControlSize)
             .crystalGlass(
                 shape = CircleShape,
                 tintColor = glassTint,
+                clarity = glassClarity,
                 tintAlpha = 0.42f,
                 highlightAlpha = 0.20f,
                 rimTopAlpha = 0.58f,
