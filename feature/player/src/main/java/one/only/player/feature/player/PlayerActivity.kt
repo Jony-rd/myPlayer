@@ -86,6 +86,7 @@ import one.only.player.core.model.ThemeConfig
 import one.only.player.core.ui.theme.OnlyPlayerTheme
 import one.only.player.feature.player.extensions.OpenDocumentWithInitialUri
 import one.only.player.feature.player.extensions.copy
+import one.only.player.feature.player.extensions.getSubtitleMime
 import one.only.player.feature.player.extensions.isAtEndOfCurrentMediaItem
 import one.only.player.feature.player.extensions.isCurrentMediaItemLast
 import one.only.player.feature.player.extensions.registerForSuspendActivityResult
@@ -693,9 +694,15 @@ open class PlayerActivity : AppCompatActivity() {
         val uri = Uri.parse(uriString)
         setUri(uriString)
         setMediaId(uriString)
-        if (withContext(Dispatchers.IO) { uri.isMpegTsStream(applicationContext) }) {
-            setMimeType(MimeTypes.VIDEO_MP2T)
-            Logger.info(TAG, "playVideo detectedMpegTs uri=${uri.toPrivateLogSummary()}")
+        val lowerUri = uriString.lowercase()
+        val isHttpStream = uri.scheme == "http" || uri.scheme == "https"
+        when {
+            isHttpStream && lowerUri.contains(".m3u8") -> setMimeType(MimeTypes.APPLICATION_M3U8)
+            isHttpStream && lowerUri.contains(".mpd") -> setMimeType(MimeTypes.APPLICATION_MPD)
+            withContext(Dispatchers.IO) { uri.isMpegTsStream(applicationContext) } -> {
+                setMimeType(MimeTypes.VIDEO_MP2T)
+                Logger.info(TAG, "playVideo detectedMpegTs uri=${uri.toPrivateLogSummary()}")
+            }
         }
         val remoteServerId = requestHeaders["_remote_server_id"]?.toLongOrNull()
         val remoteProtocol = requestHeaders["_remote_protocol"]
@@ -729,13 +736,23 @@ open class PlayerActivity : AppCompatActivity() {
             val apiSubs = playerApi.getSubs().map { subtitle ->
                 val cleanName = subtitle.name?.takeIf { it.isNotBlank() }
                 val lang = if (cleanName != null && (cleanName.contains("english", ignoreCase = true) || cleanName.contains("sdh", ignoreCase = true) || cleanName.contains("cc", ignoreCase = true))) "en" else null
-                uriToSubtitleConfiguration(
-                    uri = subtitle.uri,
-                    subtitleEncoding = playerPreferences?.subtitleTextEncoding ?: "",
-                    isSelected = subtitle.isSelected,
-                    displayName = cleanName,
-                    language = lang,
-                )
+                if (subtitle.uri.scheme == "http" || subtitle.uri.scheme == "https") {
+                    MediaItem.SubtitleConfiguration.Builder(subtitle.uri).apply {
+                        setId(subtitle.uri.toString())
+                        setMimeType(subtitle.uri.getSubtitleMime(displayName = subtitle.uri.path))
+                        setLabel(cleanName ?: subtitle.uri.lastPathSegment ?: "Subtitle")
+                        setLanguage(lang)
+                        if (subtitle.isSelected) setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    }.build()
+                } else {
+                    uriToSubtitleConfiguration(
+                        uri = subtitle.uri,
+                        subtitleEncoding = playerPreferences?.subtitleTextEncoding ?: "",
+                        isSelected = subtitle.isSelected,
+                        displayName = cleanName,
+                        language = lang,
+                    )
+                }
             }
             setSubtitleConfigurations(apiSubs)
         }

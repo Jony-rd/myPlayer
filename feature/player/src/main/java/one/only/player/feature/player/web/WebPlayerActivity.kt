@@ -26,6 +26,7 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -686,7 +687,7 @@ class WebPlayerActivity : AppCompatActivity() {
                     return handleCrossSiteNavigation(targetUri.toString(), isPopup = false)
                 }
                 val currentHost = view?.url?.let { runCatching { Uri.parse(it).host }.getOrNull() }
-                if (isAdBlockEnabled && WebAdBlocker.isBlockedPopupHost(targetUri, currentHost, customBlockedDomains)) {
+                if (isAdBlockEnabled && WebAdBlocker.isBlockedPopupHost(targetUri, currentHost, customBlockedDomains, strictPopupTldCheck = false)) {
                     blockedAdsCount++
                     updateAdBlockBadge()
                     return true
@@ -712,7 +713,9 @@ class WebPlayerActivity : AppCompatActivity() {
                 val referer = request.requestHeaders?.get("Referer")
                     ?: request.requestHeaders?.get("referer")
                     ?: currentUrl
-                recordDetectedStream(url = urlStr, referer = referer)
+                val origin = request.requestHeaders?.get("Origin")
+                    ?: request.requestHeaders?.get("origin")
+                recordDetectedStream(url = urlStr, referer = referer, originOverride = origin)
                 recordDetectedSubtitle(url = urlStr)
                 return super.shouldInterceptRequest(view, request)
             }
@@ -769,10 +772,33 @@ class WebPlayerActivity : AppCompatActivity() {
                 if (request?.isForMainFrame == true) {
                     val desc = error?.description?.toString()?.takeIf { it.isNotBlank() }
                         ?: "Couldn't load this page"
-                    errorTextView.text = desc
+                    errorTextView.text = "$desc\nCheck your internet or try Retry."
                     errorCard.visibility = View.VISIBLE
                 }
             }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?,
+            ): Boolean {
+                if (!isFinishing && !isDestroyed) {
+                    Toast.makeText(
+                        this@WebPlayerActivity,
+                        "Browser tab crashed — reloading page",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    recreate()
+                }
+                return true
+            }
+        }
+
+        webView.setDownloadListener { _, _, _, _, _ ->
+            Toast.makeText(
+                this,
+                "Downloads aren't supported here — tap Play to stream",
+                Toast.LENGTH_SHORT,
+            ).show()
         }
 
         updateBookmarkIcon()
@@ -912,8 +938,13 @@ class WebPlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun recordDetectedStream(url: String, qualityHint: String = "", referer: String? = null) {
-        val origin = referer?.let { ref ->
+    private fun recordDetectedStream(
+        url: String,
+        qualityHint: String = "",
+        referer: String? = null,
+        originOverride: String? = null,
+    ) {
+        val origin = originOverride?.takeIf { it.startsWith("http") } ?: referer?.let { ref ->
             runCatching {
                 val u = Uri.parse(ref)
                 if (u.scheme != null && u.host != null) "${u.scheme}://${u.host}" else null
@@ -1558,7 +1589,9 @@ private const val PASSIVE_OBSERVER_JS = """
                                     window.MyPlayerBridge.onMasterPlaylist(full, txt);
                                 }
                             }).catch(function(){});
-                        } else if (full.indexOf('.vtt') !== -1 || full.indexOf('.srt') !== -1) {
+                        } else if (full.indexOf('.mpd') !== -1 || full.indexOf('.mp4') !== -1) {
+                            window.MyPlayerBridge.onStream(full, '');
+                        } else if (full.indexOf('.vtt') !== -1 || full.indexOf('.webvtt') !== -1 || full.indexOf('.srt') !== -1 || full.indexOf('.ass') !== -1 || full.indexOf('.ssa') !== -1) {
                             window.MyPlayerBridge.onSubtitle(full, '', '');
                         }
                     } catch (e) {}
@@ -1583,7 +1616,9 @@ private const val PASSIVE_OBSERVER_JS = """
                                 window.MyPlayerBridge.onMasterPlaylist(u, txt);
                             }
                         }
-                    } else if (u.indexOf('.vtt') !== -1 || u.indexOf('.srt') !== -1) {
+                    } else if (u.indexOf('.mpd') !== -1 || u.indexOf('.mp4') !== -1) {
+                        window.MyPlayerBridge.onStream(u, '');
+                    } else if (u.indexOf('.vtt') !== -1 || u.indexOf('.webvtt') !== -1 || u.indexOf('.srt') !== -1 || u.indexOf('.ass') !== -1 || u.indexOf('.ssa') !== -1) {
                         window.MyPlayerBridge.onSubtitle(u, '', '');
                     }
                 } catch (e) {}

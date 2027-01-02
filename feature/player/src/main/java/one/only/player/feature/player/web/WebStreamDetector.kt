@@ -296,9 +296,12 @@ internal object WebStreamDetector {
         val isNonEnglishFile = baseName in NON_ENGLISH_CODES ||
             normBase in NON_ENGLISH_CODES ||
             (normBase.substringBefore('-') in NON_ENGLISH_CODES && normBase.length <= 6) ||
-            baseName.split('.', '_', '-').any { part ->
-                val p = part.lowercase()
-                p.length in 2..3 && p in NON_ENGLISH_CODES && p != "hi" && p != "no"
+            baseName.split('.', '_', '-').let { parts ->
+                parts.any { part ->
+                    val p = part.lowercase()
+                    val ambiguousSlugWord = parts.size > 2 && p in setOf("id", "is", "it", "my", "be")
+                    p.length in 2..3 && p in NON_ENGLISH_CODES && p != "hi" && p != "no" && !ambiguousSlugWord
+                }
             } ||
             baseName.contains("pt-br") || baseName.contains("pt_br") ||
             baseName.contains("zh-cn") || baseName.contains("zh-tw")

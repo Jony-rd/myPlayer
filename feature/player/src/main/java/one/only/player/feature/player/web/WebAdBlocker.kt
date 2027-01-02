@@ -35,6 +35,17 @@ internal object WebAdBlocker {
     private val safeAllowDomains: Set<String> = hashSetOf(
         "fli.cx",
         "glowcrate.top",
+        "jadewhisk.top",
+        "markshopy.top",
+        "lumenpod.top",
+        "corkfalcon.top",
+        "cinesrc.st",
+        "ani.pm",
+        "youtube-nocookie.com",
+        "image.tmdb.org",
+        "metahub.space",
+        "anilist.co",
+        "m.media-amazon.com",
         "google.com",
         "gstatic.com",
         "googleapis.com",
@@ -173,11 +184,9 @@ internal object WebAdBlocker {
     )
 
     private val suspiciousRedirectTlds = setOf(
-        ".xyz", ".click", ".cfd", ".rest", ".hair", ".quest",
-        ".top", ".vip", ".icu", ".buzz", ".bid", ".gq", ".tk",
-        ".ml", ".cf", ".ga", ".loan", ".win", ".monster",
-        ".boats", ".sbs", ".shop", ".cam", ".cyou", ".lat",
-        ".bond", ".beauty", ".blog",
+        ".click", ".rest", ".hair", ".quest", ".buzz", ".bid",
+        ".gq", ".tk", ".ml", ".cf", ".ga", ".loan", ".win",
+        ".monster", ".boats", ".cyou", ".bond", ".beauty",
     )
 
     private val multiPartTlds = setOf(
@@ -322,6 +331,7 @@ internal object WebAdBlocker {
         targetUri: Uri?,
         currentHost: String?,
         customBlockedDomains: Set<String> = emptySet(),
+        strictPopupTldCheck: Boolean = true,
     ): Boolean {
         val target = targetUri ?: return true
         val scheme = target.scheme?.lowercase() ?: return true
@@ -332,9 +342,8 @@ internal object WebAdBlocker {
         val currentRoot = getRootDomain(currentHost)
         if (currentRoot != null && targetRoot != null && targetRoot != currentRoot) {
             if (isInDomainSet(host, safeAllowDomains)) return false
-            if (suspiciousRedirectTlds.any { host.endsWith(it) } || looksLikeAdRedirectUrl(target.toString())) {
-                return true
-            }
+            if (looksLikeAdRedirectUrl(target.toString())) return true
+            if (strictPopupTldCheck && suspiciousRedirectTlds.any { host.endsWith(it) }) return true
         }
         return false
     }
