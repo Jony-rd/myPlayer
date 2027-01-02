@@ -586,12 +586,15 @@ class WebPlayerActivity : AppCompatActivity() {
                 }
                 val tempWebView = WebView(this@WebPlayerActivity)
                 tempWebView.webViewClient = object : WebViewClient() {
+                    private var handled = false
+
                     override fun shouldOverrideUrlLoading(
                         popupView: WebView?,
                         request: WebResourceRequest?,
                     ): Boolean {
                         val url = request?.url?.toString()
-                        if (!url.isNullOrBlank()) {
+                        if (!handled && !url.isNullOrBlank()) {
+                            handled = true
                             runOnUiThread { handleCrossSiteNavigation(url, isPopup = true) }
                         }
                         popupView?.post { runCatching { popupView.destroy() } }
@@ -599,7 +602,8 @@ class WebPlayerActivity : AppCompatActivity() {
                     }
 
                     override fun onPageStarted(popupView: WebView?, url: String?, favicon: Bitmap?) {
-                        if (!url.isNullOrBlank() && url != "about:blank") {
+                        if (!handled && !url.isNullOrBlank() && url != "about:blank") {
+                            handled = true
                             runOnUiThread { handleCrossSiteNavigation(url, isPopup = true) }
                         }
                         popupView?.stopLoading()

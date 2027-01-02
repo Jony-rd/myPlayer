@@ -113,7 +113,13 @@ internal class ExternalSubtitleLoader(
         val subtitleFiles = when (videoUri.scheme) {
             "smb" -> listRemoteSmbDirectory(videoUri, requestHeaders)
             "ftp" -> listRemoteFtpDirectory(videoUri, requestHeaders)
-            "http", "https" -> listRemoteWebDavDirectory(videoUri, requestHeaders)
+            "http", "https" -> {
+                if (requestHeaders["_remote_protocol"] == ServerProtocol.WEBDAV.name) {
+                    listRemoteWebDavDirectory(videoUri, requestHeaders)
+                } else {
+                    emptyList()
+                }
+            }
             else -> emptyList()
         }
 

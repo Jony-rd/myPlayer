@@ -2126,6 +2126,7 @@ class PlayerService : MediaSessionService() {
     }
 
     private fun extractDurationMs(uri: Uri): Long? {
+        if (uri.scheme in setOf("http", "https", "smb", "ftp")) return null
         if (uri.isNonMediaStoreContentUri()) return null
 
         var retriever: MediaMetadataRetriever? = null
